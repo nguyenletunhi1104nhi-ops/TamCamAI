@@ -1,5 +1,5 @@
 ﻿import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Bell, CalendarClock, ListTodo, Search } from "lucide-react";
+import { AlertTriangle, Bell, CalendarClock, ListTodo, Search, Menu } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   collection,
@@ -11,6 +11,7 @@ import {
 
 import { db } from "../../firebase/firebase";
 import { useAuthUser } from "../../hooks/useAuthUser";
+import Button from "../Button/Button";
 import {
   detectScheduleConflicts,
   getEffectiveTaskDate,
@@ -101,7 +102,7 @@ function buildNotificationItems(tasks, currentTime) {
       : []),
   ];
 }
-function Header() {
+function Header({ onToggleMenu, menuOpen = false }) {
   const navigate = useNavigate();
   const user = useAuthUser();
   const location = useLocation();
@@ -139,20 +140,22 @@ function Header() {
   }, [user]);
 
   const pageTitleMap = {
-    "/": "Dashboard",
-    "/dashboard": "Dashboard",
-    "/tasks": "Tasks",
-    "/calendar": "Calendar",
-    "/upload": "Upload Document",
-    "/chat": "AI Chat",
-    "/analytics": "Analytics",
-    "/profile": "Profile",
-    "/settings": "Settings",
-    "/health": "System Health",
-    "/create-task": "Create Task",
+    "/": "Tổng quan",
+    "/dashboard": "Tổng quan",
+    "/tasks": "Công việc",
+    "/calendar": "Lịch",
+    "/upload": "Tài liệu",
+    "/chat": "Trò chuyện AI",
+    "/analytics": "Thống kê",
+    "/profile": "Hồ sơ",
+    "/settings": "Cài đặt",
+    "/health": "Tình trạng hệ thống",
+    "/create-task": "Tạo công việc",
   };
 
-  const pageTitle = pageTitleMap[location.pathname] || "Dashboard";
+  const pageTitle = pageTitleMap[location.pathname] || (location.pathname.startsWith("/task/")
+    ? location.pathname.endsWith("/edit") ? "Chỉnh sửa công việc" : "Chi tiết công việc"
+    : location.pathname.includes("analysis") ? "Phân tích tài liệu" : "TamCam AI");
 
   const notifications = useMemo(() => {
     return buildNotificationItems(tasks, currentTime);
@@ -171,25 +174,27 @@ function Header() {
   };
 
   return (
-    <header className="bg-white/90 backdrop-blur border border-pink-100 rounded-[28px] px-6 py-4 shadow-sm flex items-center justify-between">
-      <div>
-        <h1 className="text-3xl font-bold">{pageTitle}</h1>
-        <p className="text-gray-500 mt-1">
+    <header className="ui-panel app-header">
+      <div className="flex min-w-0 items-center gap-3">
+        {onToggleMenu && <Button id="app-menu-toggle" iconOnly variant="secondary" className="app-menu-toggle" aria-label="Mở menu" aria-expanded={menuOpen} aria-controls="app-navigation" onClick={onToggleMenu}><Menu size={20} /></Button>}
+      <div className="min-w-0">
+        <h1>{pageTitle}</h1>
+        <p className="app-header__subtitle">
           {userName ? `Chào ${userName}!` : "Chào bạn"}
         </p>
       </div>
+      </div>
 
-      <div className="flex items-center gap-4">
-        <div className="hidden lg:flex w-[360px] bg-white border border-pink-100 rounded-2xl px-5 py-3.5 text-gray-400 items-center gap-3">
-          <span className="flex-1">Tìm kiếm task, tài liệu...</span>
-          <Search size={20} />
-        </div>
+      <div className="flex items-center gap-3">
+        <Button to="/tasks" variant="secondary" className="hidden lg:inline-flex"><Search size={18} />Tìm công việc</Button>
 
         <div className="relative">
           <button
+            aria-label="Thông báo"
+            aria-expanded={openNotifications}
             type="button"
             onClick={() => setOpenNotifications((currentValue) => !currentValue)}
-            className="relative w-13 h-13 bg-white border border-pink-100 rounded-2xl flex items-center justify-center text-gray-600 hover:text-pink-500 hover:border-pink-300 transition"
+            className="ui-button ui-button--secondary ui-button--icon relative"
           >
             <Bell size={22} />
 
@@ -201,7 +206,7 @@ function Header() {
           </button>
 
           {openNotifications && (
-            <div className="absolute right-0 top-[68px] w-[380px] bg-white border border-pink-100 rounded-3xl shadow-xl overflow-hidden z-50">
+            <div className="absolute right-0 top-[56px] w-[min(380px,calc(100vw-32px))] bg-white border border-pink-100 rounded-2xl shadow-xl overflow-hidden z-50">
               <div className="px-5 py-4 border-b border-pink-100">
                 <h2 className="text-lg font-bold">Thông báo</h2>
                 <p className="text-sm text-gray-500 mt-1">
@@ -255,9 +260,9 @@ function Header() {
         <button
           type="button"
           onClick={() => navigate("/profile")}
-          className="hidden md:flex items-center gap-3 bg-white border border-pink-100 rounded-2xl px-4 py-2.5 hover:border-pink-300 transition"
+          className="ui-button ui-button--secondary hidden md:inline-flex gap-3 py-1.5"
         >
-          <div className="w-10 h-10 rounded-full bg-pink-100 text-pink-600 flex items-center justify-center font-bold">
+          <div className="w-8 h-8 rounded-full bg-pink-100 text-pink-600 flex items-center justify-center font-bold">
             {userName ? userName.charAt(0).toUpperCase() : "U"}
           </div>
           <div className="text-left">

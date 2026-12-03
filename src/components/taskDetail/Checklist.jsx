@@ -66,13 +66,13 @@ function Checklist({ task }) {
   const completedCount = items.filter((item) => item.completed).length;
 
   return (
-    <div className="bg-white rounded-3xl border border-pink-100 p-6">
+    <div className="ui-panel">
       <div className="flex items-center justify-between mb-5">
         <div>
           <div className="flex items-center gap-2">
             <Sparkles size={20} className="text-pink-500" />
 
-            <h2 className="text-xl font-bold">Các bước cần làm</h2>
+            <h2 className="text-lg font-semibold">Các bước cần làm</h2>
           </div>
 
           <p className="text-sm text-gray-500 mt-2">
@@ -97,11 +97,7 @@ function Checklist({ task }) {
               key={item.id || index}
               disabled={saving}
               onClick={() => toggleItem(item.id)}
-              className="
-                w-full flex items-center gap-4 p-4 rounded-2xl
-                border border-pink-100 hover:bg-pink-50 transition
-                disabled:opacity-70 disabled:cursor-wait
-              "
+              className="w-full flex items-center gap-4 p-4 rounded-2xl border border-pink-100 hover:bg-pink-50 transition disabled:opacity-70 disabled:cursor-wait"
             >
               <div
                 className={`

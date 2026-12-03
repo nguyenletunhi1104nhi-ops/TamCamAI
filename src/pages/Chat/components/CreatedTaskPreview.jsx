@@ -8,7 +8,7 @@ export function CreatedTaskPreview({
   }
 
   return (
-    <div className="fixed bottom-6 right-6 z-40 w-[min(420px,calc(100vw-32px))] rounded-3xl border border-pink-100 bg-white p-5 shadow-2xl">
+    <div className="ui-panel fixed bottom-6 right-6 z-40 w-[min(420px,calc(100vw-32px))] shadow-2xl">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-sm font-semibold text-pink-600">
@@ -64,7 +64,7 @@ export function CreatedTaskPreview({
           onClick={() => {
             window.location.href = `/tasks?highlightTaskId=${preview.task.id}`;
           }}
-          className="rounded-2xl bg-pink-500 px-4 py-2 text-sm font-semibold text-white hover:bg-pink-600"
+          className="ui-button ui-button--primary"
         >
           Xem trong Tasks
         </button>

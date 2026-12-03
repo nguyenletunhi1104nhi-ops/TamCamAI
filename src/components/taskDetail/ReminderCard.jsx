@@ -2,8 +2,8 @@ import { Bell, Repeat } from "lucide-react";
 
 function ReminderCard({ task }) {
   return (
-    <div className="bg-white rounded-3xl border border-pink-100 p-6">
-      <h2 className="text-xl font-bold mb-5">Reminder</h2>
+    <div className="ui-panel">
+      <h2 className="text-lg font-semibold mb-5">Reminder</h2>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
         <div className="flex items-center gap-4 p-4 rounded-2xl bg-pink-50">

@@ -71,7 +71,7 @@ export default function CalendarEventDialog({ event, onClose }) {
   return (
     <dialog ref={dialogRef} aria-labelledby="calendar-event-heading"
       onCancel={(e) => { e.preventDefault(); if (!inFlight.current) onClose(); }}
-      className="m-auto w-[90vw] max-w-[540px] max-h-[90vh] overflow-y-auto rounded-3xl border border-pink-100 bg-white p-6 shadow-xl backdrop:bg-black/30">
+      className="ui-panel m-auto w-[90vw] max-w-[540px] max-h-[90vh] overflow-y-auto shadow-xl backdrop:bg-black/30">
       <form onSubmit={(e) => { e.preventDefault(); save(); }}>
         <h2 id="calendar-event-heading" className="text-xl font-bold mb-5">{event.id ? "Chi tiết lịch" : "Tạo lịch mới"}</h2>
         <fieldset disabled={busy || confirmDelete} className="space-y-4 disabled:opacity-60">
@@ -94,15 +94,15 @@ export default function CalendarEventDialog({ event, onClose }) {
           <div className="mt-5 rounded-xl bg-red-50 p-4">
             <p>Xóa lịch “{event.title}”? Thao tác này không thể hoàn tác.</p>
             <div className="mt-3 flex gap-3">
-              <button type="button" disabled={busy} onClick={() => save(true)} className="rounded-xl bg-red-600 px-4 py-2 text-white disabled:opacity-50">{busy ? "Đang xóa..." : "Xác nhận xóa"}</button>
-              <button type="button" disabled={busy} onClick={() => setConfirmDelete(false)} className="rounded-xl border px-4 py-2">Giữ lại</button>
+              <button type="button" disabled={busy} onClick={() => save(true)} className="ui-button ui-button--danger">{busy ? "Đang xóa..." : "Xác nhận xóa"}</button>
+              <button type="button" disabled={busy} onClick={() => setConfirmDelete(false)} className="ui-button ui-button--secondary">Giữ lại</button>
             </div>
           </div>
         ) : (
           <div className="mt-6 flex flex-wrap justify-end gap-3">
             {event.id && <button type="button" disabled={busy} onClick={() => setConfirmDelete(true)} className="mr-auto rounded-xl px-4 py-2 text-red-600">Xóa lịch</button>}
-            <button type="button" disabled={busy} onClick={onClose} className="rounded-xl border border-pink-200 px-4 py-2">Hủy</button>
-            <button type="submit" disabled={busy} className="rounded-xl bg-pink-500 px-4 py-2 text-white disabled:opacity-50">{busy ? "Đang lưu..." : event.id ? "Lưu thay đổi" : "Tạo lịch"}</button>
+            <button type="button" disabled={busy} onClick={onClose} className="ui-button ui-button--secondary">Hủy</button>
+            <button type="submit" disabled={busy} className="ui-button ui-button--primary disabled:opacity-50">{busy ? "Đang lưu..." : event.id ? "Lưu thay đổi" : "Tạo lịch"}</button>
           </div>
         )}
       </form>

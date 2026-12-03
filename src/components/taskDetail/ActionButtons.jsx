@@ -81,15 +81,7 @@ function ActionButtons({ task }) {
       <button
         type="button"
         onClick={() => navigate(`/task/${task.id}/edit`)}
-        className="
-          flex items-center gap-2
-          px-5 py-3
-          rounded-2xl
-          bg-white
-          border border-pink-200
-          hover:bg-pink-50
-          transition
-        "
+        className="flex items-center gap-2 px-5 py-3 rounded-2xl bg-white border border-pink-200 hover:bg-pink-50 transition"
       >
         <Pencil size={18} />
         Edit
@@ -99,17 +91,7 @@ function ActionButtons({ task }) {
         type="button"
         onClick={handleComplete}
         disabled={completing || task?.completed}
-        className="
-          flex items-center gap-2
-          px-5 py-3
-          rounded-2xl
-          bg-green-500
-          text-white
-          hover:bg-green-600
-          transition
-          disabled:opacity-50
-          disabled:cursor-not-allowed
-        "
+        className="flex items-center gap-2 px-5 py-3 rounded-2xl bg-green-500 text-white hover:bg-green-600 transition disabled:opacity-50 disabled:cursor-not-allowed"
       >
         <CheckCircle2 size={18} />
 
@@ -124,17 +106,7 @@ function ActionButtons({ task }) {
         type="button"
         onClick={handleDelete}
         disabled={deleting}
-        className="
-          flex items-center gap-2
-          px-5 py-3
-          rounded-2xl
-          bg-red-500
-          text-white
-          hover:bg-red-600
-          transition
-          disabled:opacity-50
-          disabled:cursor-not-allowed
-        "
+        className="flex items-center gap-2 px-5 py-3 rounded-2xl bg-red-500 text-white hover:bg-red-600 transition disabled:opacity-50 disabled:cursor-not-allowed"
       >
         <Trash2 size={18} />
 

@@ -41,7 +41,7 @@ const mocks = {
     useLocation: () => ({ pathname: "/chat" }),
   },
   "lucide-react": Object.fromEntries([
-    "AlertTriangle", "Bot", "Plus", "Send", "Trash2", "Upload", "Bell", "CalendarClock", "ListTodo", "Search",
+    "AlertTriangle", "Bot", "Plus", "Send", "Trash2", "Upload", "Bell", "CalendarClock", "ListTodo", "Search", "Menu",
   ].map((name) => [name, () => null])),
   "firebase/auth": {
     onAuthStateChanged: (_auth, callback) => {

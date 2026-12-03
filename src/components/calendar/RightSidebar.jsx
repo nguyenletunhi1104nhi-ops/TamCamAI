@@ -123,13 +123,13 @@ function RightSidebar({ tasks = [], events = [], currentWeek, selectedDate, onSe
     <aside className="w-full xl:w-[280px] shrink-0 space-y-4">
       <MiniCalendar key={toIsoDate(selectedDate)} selectedDate={selectedDate} onSelectDate={onSelectDate} />
 
-      <div className="bg-white rounded-3xl border border-pink-100 p-5 shadow-sm">
+      <div className="ui-panel">
         <div className="flex items-center gap-2">
           <div className="w-10 h-10 rounded-xl bg-pink-100 text-pink-500 flex items-center justify-center">
             <Sparkles size={20} />
           </div>
           <div>
-            <h2 className="text-lg font-bold">Gợi ý sắp lịch</h2>
+            <h2 className="text-lg font-semibold">Gợi ý sắp lịch</h2>
             <p className="text-xs text-gray-500">Dựa trên tuần đang xem</p>
           </div>
         </div>
@@ -179,7 +179,7 @@ function RightSidebar({ tasks = [], events = [], currentWeek, selectedDate, onSe
                   type="button"
                   onClick={applySuggestion}
                   disabled={applying}
-                  className="mt-4 w-full bg-pink-500 text-white px-4 py-2.5 rounded-xl text-sm font-semibold disabled:opacity-60"
+                  className="ui-button ui-button--primary mt-4 w-full disabled:opacity-60"
                 >
                   {applying ? "Đang áp dụng..." : "Áp dụng gợi ý"}
                 </button>

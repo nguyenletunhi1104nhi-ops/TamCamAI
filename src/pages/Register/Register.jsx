@@ -34,8 +34,8 @@ function Register() {
   };
 
   return (
-    <div className="min-h-screen bg-pink-50 flex items-center justify-center px-6">
-      <div className="w-full max-w-md bg-white rounded-3xl shadow-sm border border-pink-100 p-8">
+    <div className="h-[100dvh] overflow-y-auto bg-[var(--app-background)] flex items-center justify-center p-6">
+      <div className="ui-panel w-full max-w-md">
         <h1 className="text-3xl font-bold text-center mb-2">
           Tạo tài khoản
         </h1>
@@ -52,7 +52,7 @@ function Register() {
               placeholder="Nhập email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="w-full border border-pink-100 rounded-2xl px-4 py-3 outline-none focus:border-pink-400"
+              className="ui-input"
               required
             />
           </div>
@@ -64,7 +64,7 @@ function Register() {
               placeholder="Nhập mật khẩu"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full border border-pink-100 rounded-2xl px-4 py-3 outline-none focus:border-pink-400"
+              className="ui-input"
               required
             />
           </div>
@@ -78,7 +78,7 @@ function Register() {
               placeholder="Nhập lại mật khẩu"
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
-              className="w-full border border-pink-100 rounded-2xl px-4 py-3 outline-none focus:border-pink-400"
+              className="ui-input"
               required
             />
           </div>
@@ -92,7 +92,7 @@ function Register() {
           <button
             type="submit"
             disabled={loading}
-            className="w-full bg-pink-500 text-white font-semibold py-3 rounded-2xl hover:bg-pink-600 disabled:opacity-60"
+            className="ui-button ui-button--primary w-full"
           >
             {loading ? "Đang đăng ký..." : "Đăng ký"}
           </button>

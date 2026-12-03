@@ -48,7 +48,7 @@ function DropZone({ onFileSelect }) {
           setDragging(false);
           selectFile(event.dataTransfer.files?.[0]);
         }}
-        className={`border-2 border-dashed rounded-3xl bg-white p-16 text-center transition cursor-pointer ${
+        className={`border-2 border-dashed rounded-[20px] bg-white px-5 py-10 sm:p-12 text-center transition cursor-pointer ${
           dragging
             ? "border-pink-500 bg-pink-50"
             : "border-pink-300 hover:border-pink-500"
@@ -63,7 +63,7 @@ function DropZone({ onFileSelect }) {
 
         <FiUploadCloud className="text-7xl text-pink-500 mx-auto mb-5" />
 
-        <h2 className="text-2xl font-bold">
+        <h2 className="text-lg font-semibold">
           {dragging ? "Thả file tại đây" : "Kéo & thả file vào đây"}
         </h2>
 
@@ -71,7 +71,7 @@ function DropZone({ onFileSelect }) {
 
         <button
           type="button"
-          className="mt-4 bg-gradient-to-r from-pink-500 to-rose-500 text-white font-semibold px-10 py-3 rounded-2xl shadow-lg shadow-pink-100"
+          className="ui-button ui-button--primary mt-4"
         >
           Chọn file từ máy
         </button>

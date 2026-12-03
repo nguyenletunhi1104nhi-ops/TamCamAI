@@ -158,19 +158,19 @@ function Settings() {
   if (!user) return null;
 
   return (
-    <div className="space-y-8">
+    <div className="ui-stack">
       <div>
         <p className="text-gray-500">
           Quản lý cách TamCam AI nhắc việc, tạo task và lưu dữ liệu của bạn
         </p>
       </div>
 
-      <section className="bg-white border border-pink-100 rounded-3xl p-8 shadow-sm">
+      <section className="ui-panel">
         <div className="flex items-start justify-between gap-6">
           <div className="flex items-start gap-4">
             <SettingIcon icon={<FiBell />} />
             <div>
-              <h2 className="text-2xl font-bold">Thông báo</h2>
+              <h2 className="text-lg font-semibold">Thông báo</h2>
               <p className="text-gray-500 mt-1">
                 Nhận nhắc nhở khi task sắp đến giờ hoặc có deadline quan trọng, trong khi bạn đang mở ứng dụng.
               </p>
@@ -193,7 +193,7 @@ function Settings() {
             <button
               type="button"
               onClick={handleEnableNotification}
-              className="shrink-0 bg-pink-500 hover:bg-pink-600 text-white px-6 py-3 rounded-2xl font-semibold transition"
+              className="ui-button ui-button--primary shrink-0 transition"
             >
               Bật thông báo
             </button>
@@ -329,11 +329,11 @@ function SettingIcon({ icon }) {
 
 function SettingCard({ icon, title, description, children }) {
   return (
-    <section className="bg-white border border-pink-100 rounded-3xl p-6 shadow-sm">
+    <section className="ui-panel">
       <div className="flex items-start gap-4">
         <SettingIcon icon={icon} />
         <div className="min-w-0">
-          <h2 className="text-xl font-bold">{title}</h2>
+          <h2 className="text-lg font-semibold">{title}</h2>
           <p className="text-gray-500 mt-1 leading-6">{description}</p>
         </div>
       </div>

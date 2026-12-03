@@ -149,10 +149,10 @@ function AISuggestionCard({ tasks = [] }) {
   const Icon = insight.icon;
 
   return (
-    <div className="bg-white border border-pink-100 rounded-3xl p-6 shadow-sm">
+    <div className="ui-panel">
       <div className="flex items-center gap-2 mb-5">
         <Sparkles size={20} className="text-pink-500" />
-        <h2 className="text-xl font-bold">Gợi ý từ AI</h2>
+        <h2 className="text-lg font-semibold">Gợi ý từ AI</h2>
       </div>
 
       <div className="bg-pink-50 rounded-2xl p-5">

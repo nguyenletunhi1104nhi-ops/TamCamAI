@@ -1,4 +1,4 @@
-﻿import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   CalendarDays,
   Repeat,
@@ -7662,7 +7662,7 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
 
   return (
     <>
-    <div className="h-full min-h-[520px] bg-white border border-pink-100 rounded-3xl overflow-hidden flex flex-col">
+    <div className="ui-panel h-full min-h-[520px] p-0 overflow-hidden flex flex-col">
       <ChatHeader
         loadingTasks={loadingTasks}
         taskCount={tasks.length}
@@ -7732,7 +7732,7 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
         <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl border border-pink-100 bg-white shadow-2xl">
           <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-pink-100 bg-white px-6 py-4">
             <div>
-              <h2 className="text-lg font-bold text-gray-900">
+              <h2 className="text-lg font-semibold text-gray-900">
                 Duyệt task trước khi tạo
               </h2>
               <p className="text-sm text-gray-500">
@@ -7861,7 +7861,7 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
                     type="button"
                     onClick={() => applyReviewTaskInstruction()}
                     disabled={rewritingTaskDraft}
-                    className="rounded-2xl bg-pink-500 px-5 py-3 font-semibold text-white hover:bg-pink-600 disabled:cursor-not-allowed disabled:opacity-60"
+                    className="ui-button ui-button--primary disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {rewritingTaskDraft ? "Đang chỉnh..." : "Áp dụng"}
                   </button>
@@ -8033,7 +8033,7 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
                 !getTaskDraftHealth(reviewingTaskDraft).canCreate ||
                 reviewActionState === AI_ACTION_STATES.EXECUTING
               }
-              className="rounded-2xl bg-pink-500 px-5 py-3 font-semibold text-white hover:bg-pink-600 disabled:cursor-not-allowed disabled:opacity-60"
+              className="ui-button ui-button--primary disabled:cursor-not-allowed disabled:opacity-60"
             >
               {reviewActionState === AI_ACTION_STATES.EXECUTING
                 ? getExecutingText("createTask")

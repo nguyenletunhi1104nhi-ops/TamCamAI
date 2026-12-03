@@ -7,7 +7,7 @@ export default function MiniCalendar({ selectedDate, onSelectDate }) {
   const count = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
   const today = toIsoDate(new Date());
   return (
-    <section aria-label="Lịch tháng" className="bg-white rounded-3xl border border-pink-100 p-5 shadow-sm">
+    <section aria-label="Lịch tháng" className="ui-panel">
       <div className="flex items-center justify-between mb-4">
         <button type="button" aria-label="Tháng trước" onClick={() => setOffset((value) => value - 1)} className="rounded-lg px-2 py-1 hover:bg-pink-50">‹</button>
         <h3 className="font-bold capitalize">{month.toLocaleDateString("vi-VN", { month: "long", year: "numeric" })}</h3>
@@ -22,7 +22,7 @@ export default function MiniCalendar({ selectedDate, onSelectDate }) {
           const selected = iso === toIsoDate(selectedDate);
           return <button type="button" key={iso} aria-label={`Chọn ngày ${iso}`} aria-pressed={selected} aria-current={iso === today ? "date" : undefined}
             onClick={() => { setOffset(0); onSelectDate(date); }}
-            className={`w-8 h-8 mx-auto rounded-full hover:ring-2 hover:ring-pink-200 ${selected ? "bg-pink-500 text-white font-bold" : iso === today ? "border border-pink-400 text-pink-600" : "text-gray-700 hover:bg-pink-50"}`}>{index + 1}</button>;
+            className={`w-full max-w-8 aspect-square mx-auto rounded-full hover:ring-2 hover:ring-pink-200 ${selected ? "bg-pink-500 text-white font-bold" : iso === today ? "border border-pink-400 text-pink-600" : "text-gray-700 hover:bg-pink-50"}`}>{index + 1}</button>;
         })}
       </div>
     </section>

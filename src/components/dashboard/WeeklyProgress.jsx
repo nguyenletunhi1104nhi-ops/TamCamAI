@@ -47,10 +47,10 @@ function WeeklyProgress({ tasks = [] }) {
   const percent = tasks.length ? Math.round((completedTotal / tasks.length) * 100) : 0;
 
   return (
-    <div className="bg-white border border-pink-100 rounded-3xl p-6 shadow-sm">
+    <div className="ui-panel">
       <div className="flex items-start justify-between mb-5">
         <div>
-          <h2 className="text-xl font-bold">📈 Tiến độ tuần này</h2>
+          <h2 className="text-lg font-semibold">📈 Tiến độ tuần này</h2>
           <p className="text-gray-500 mt-2">
             Bạn đã hoàn thành {completedTotal}/{tasks.length} task
           </p>

@@ -1159,7 +1159,7 @@ function AnalysisResult() {
 
 function MetricCard({ icon, title, value, note }) {
   return (
-    <div className="bg-white border border-pink-100 rounded-3xl p-6">
+    <div className="ui-panel">
       <div className="text-3xl text-pink-500 mb-4">{icon}</div>
       <p className="text-gray-500">{title}</p>
       <h3 className="font-bold text-xl mt-2 line-clamp-2">{value}</h3>
@@ -1170,10 +1170,10 @@ function MetricCard({ icon, title, value, note }) {
 
 function SectionCard({ title, eyebrow, children }) {
   return (
-    <div className="bg-white border border-pink-100 rounded-3xl p-6">
+    <div className="ui-panel">
       <div className="mb-5">
         {eyebrow && <p className="text-pink-500 font-semibold mb-2">{eyebrow}</p>}
-        <h2 className="text-2xl font-bold">{title}</h2>
+        <h2 className="text-lg font-semibold">{title}</h2>
       </div>
       {children}
     </div>

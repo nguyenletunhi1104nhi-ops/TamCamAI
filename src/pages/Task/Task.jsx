@@ -86,7 +86,7 @@ function Task() {
   if (error) return <TaskSyncError error={error} onRetry={retry} />;
 
   return (
-    <div className="space-y-8">
+    <div className="ui-stack">
       <div className="flex items-center justify-between gap-4">
         <div>
           <p className="text-gray-500">
@@ -96,7 +96,7 @@ function Task() {
 
         <Link
           to="/create-task"
-          className="bg-pink-500 hover:bg-pink-600 text-white px-6 py-4 rounded-2xl font-semibold transition"
+          className="ui-button ui-button--primary transition"
         >
           + Tạo Task
         </Link>

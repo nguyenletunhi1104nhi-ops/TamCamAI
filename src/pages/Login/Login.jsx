@@ -28,8 +28,8 @@ function Login() {
   };
 
   return (
-    <div className="min-h-screen bg-pink-50 flex items-center justify-center px-6">
-      <div className="w-full max-w-md bg-white rounded-3xl shadow-sm border border-pink-100 p-8">
+    <div className="h-[100dvh] overflow-y-auto bg-[var(--app-background)] flex items-center justify-center p-6">
+      <div className="ui-panel w-full max-w-md">
         <h1 className="text-3xl font-bold text-center mb-2">Đăng nhập</h1>
 
         <p className="text-center text-gray-500 mb-8">
@@ -42,7 +42,7 @@ function Login() {
             placeholder="Nhập email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            className="w-full border border-pink-100 rounded-2xl px-4 py-3 outline-none focus:border-pink-400"
+            className="ui-input"
             required
           />
 
@@ -51,7 +51,7 @@ function Login() {
             placeholder="Nhập mật khẩu"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="w-full border border-pink-100 rounded-2xl px-4 py-3 outline-none focus:border-pink-400"
+            className="ui-input"
             required
           />
 
@@ -60,7 +60,7 @@ function Login() {
           <button
             type="submit"
             disabled={loading}
-            className="w-full bg-pink-500 text-white font-semibold py-3 rounded-2xl hover:bg-pink-600 disabled:opacity-60"
+            className="ui-button ui-button--primary w-full"
           >
             {loading ? "Đang đăng nhập..." : "Đăng nhập"}
           </button>

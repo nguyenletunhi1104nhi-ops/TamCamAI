@@ -156,7 +156,7 @@ function WeekView({ highlightedTaskId }) {
     <div className="space-y-4">
       {syncError && <p role="alert" className="rounded-xl bg-red-50 p-4 text-red-600">{syncError}</p>}
       <div className="flex flex-col xl:flex-row gap-6 items-start">
-      <div className="w-full min-w-0 flex-1 bg-white rounded-[28px] border border-pink-100 overflow-hidden">
+      <div className="ui-panel w-full min-w-0 flex-1 p-0 overflow-hidden">
         <CalendarHeader
           currentWeek={currentWeek}
           onPrevWeek={goPrevWeek}
@@ -171,6 +171,8 @@ function WeekView({ highlightedTaskId }) {
           ? `Đang lọc lịch theo “${search}”.`
           : "Bấm ô giờ trống để tạo lịch; bấm công việc hoặc sự kiện để mở chi tiết."}</p>
 
+        <div className="overflow-x-auto">
+        <div className="min-w-[700px]">
         <CalendarHeaderRow currentWeek={currentWeek} selectedDate={selectedDate} onSelectDate={setSelectedDate} />
 
         <CalendarBody
@@ -181,6 +183,8 @@ function WeekView({ highlightedTaskId }) {
           onCreate={createEvent}
           onOpenEvent={setEditingEvent}
         />
+        </div>
+        </div>
       </div>
 
       <RightSidebar tasks={tasks} events={calendarEvents} currentWeek={currentWeek} selectedDate={selectedDate} onSelectDate={setSelectedDate} />

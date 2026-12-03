@@ -32,14 +32,14 @@ function StatusBadge({ ok, label }) {
 
 function HealthCard({ icon, title, ok, children }) {
   return (
-    <section className="rounded-3xl border border-pink-100 bg-white p-6 shadow-sm">
+    <section className="ui-panel">
       <div className="flex items-start justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-pink-50 text-pink-500">
             {icon}
           </div>
           <div>
-            <h2 className="text-lg font-bold text-gray-900">{title}</h2>
+            <h2 className="text-lg font-semibold text-gray-900">{title}</h2>
             <p className="text-sm text-gray-500">Production readiness check</p>
           </div>
         </div>
@@ -167,7 +167,7 @@ function HealthCheck() {
             type="button"
             onClick={() => checkHealth({ probeAi: true })}
             disabled={loading}
-            className="inline-flex items-center gap-2 rounded-2xl bg-pink-500 px-5 py-3 font-semibold text-white shadow-lg shadow-pink-100 transition hover:bg-pink-600 disabled:cursor-not-allowed disabled:opacity-60"
+            className="ui-button ui-button--primary inline-flex items-center gap-2 shadow-lg shadow-pink-100 transition disabled:cursor-not-allowed disabled:opacity-60"
           >
             <Activity size={18} />
             Test AI

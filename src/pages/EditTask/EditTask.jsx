@@ -183,10 +183,10 @@ function EditTask() {
   }
 
   return (
-    <div className="max-w-4xl mx-auto">
+    <div className="ui-stack">
       <form
         onSubmit={handleSubmit}
-        className="bg-white rounded-3xl border border-pink-100 shadow-sm p-8"
+        className="ui-panel"
       >
         <div className="mb-8 flex flex-col gap-2">
           <h1 className="text-3xl font-bold">Chỉnh sửa nhiệm vụ</h1>
@@ -287,7 +287,7 @@ function EditTask() {
           <div className="rounded-3xl border border-pink-100 bg-pink-50 p-5">
             <div className="mb-4 flex items-center justify-between gap-3">
               <div>
-                <h2 className="text-xl font-bold">Checklist</h2>
+                <h2 className="text-lg font-semibold">Checklist</h2>
                 <p className="text-sm text-gray-500 mt-1">
                   Các bước này sẽ hiện trong Task Detail và có thể tick hoàn thành.
                 </p>
@@ -296,7 +296,7 @@ function EditTask() {
               <button
                 type="button"
                 onClick={addChecklistItem}
-                className="rounded-2xl bg-pink-500 px-4 py-2 text-sm font-semibold text-white hover:bg-pink-600"
+                className="ui-button ui-button--primary"
               >
                 + Thêm bước
               </button>
@@ -358,7 +358,7 @@ function EditTask() {
             <button
               type="submit"
               disabled={saving}
-              className="px-6 py-3 bg-pink-500 hover:bg-pink-600 text-white rounded-2xl font-semibold disabled:opacity-60"
+              className="ui-button ui-button--primary disabled:opacity-60"
             >
               {saving ? "Đang lưu..." : "Lưu thay đổi"}
             </button>

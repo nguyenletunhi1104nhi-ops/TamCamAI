@@ -24,9 +24,9 @@ function ScheduleCard({ tasks = [] }) {
     .sort((taskA, taskB) => taskA.startTime.localeCompare(taskB.startTime));
 
   return (
-    <div className="bg-white border border-pink-100 rounded-3xl p-6 shadow-sm">
+    <div className="ui-panel">
       <div className="flex items-center justify-between mb-5">
-        <h2 className="text-xl font-bold">Lịch hôm nay</h2>
+        <h2 className="text-lg font-semibold">Lịch hôm nay</h2>
 
         <Link to="/calendar" className="text-pink-500 font-semibold">
           Xem lịch

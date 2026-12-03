@@ -171,7 +171,7 @@ function MetricCard({ title, value, note, icon: Icon, tone }) {
   };
 
   return (
-    <div className="bg-white border border-pink-100 rounded-3xl p-5 shadow-sm">
+    <div className="ui-panel">
       <div className="flex items-center justify-between gap-4">
         <div>
           <p className="text-gray-600">{title}</p>
@@ -229,7 +229,7 @@ function Analytics() {
 
   if (loading) {
     return (
-      <div className="bg-white border border-pink-100 rounded-3xl p-8 text-gray-500">
+      <div className="ui-panel text-gray-500">
         Đang tải Analytics...
       </div>
     );
@@ -270,8 +270,8 @@ function Analytics() {
         </div>
 
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-          <div className="bg-white border border-pink-100 rounded-3xl p-6 shadow-sm">
-            <h2 className="text-xl font-bold mb-6">Khối lượng 7 ngày tới</h2>
+          <div className="ui-panel">
+            <h2 className="text-lg font-semibold mb-6">Khối lượng 7 ngày tới</h2>
             <div className="h-[280px]">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={data.nextSevenDays}>
@@ -286,8 +286,8 @@ function Analytics() {
             </div>
           </div>
 
-          <div className="bg-white border border-pink-100 rounded-3xl p-6 shadow-sm">
-            <h2 className="text-xl font-bold mb-6">Phân bổ task theo danh mục</h2>
+          <div className="ui-panel">
+            <h2 className="text-lg font-semibold mb-6">Phân bổ task theo danh mục</h2>
             <div className="h-[280px]">
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
@@ -310,8 +310,8 @@ function Analytics() {
           </div>
         </div>
 
-        <div className="bg-white border border-pink-100 rounded-3xl p-6 shadow-sm">
-          <h2 className="text-xl font-bold mb-5">Hiệu suất theo mức độ ưu tiên</h2>
+        <div className="ui-panel">
+          <h2 className="text-lg font-semibold mb-5">Hiệu suất theo mức độ ưu tiên</h2>
           <div className="space-y-5">
             {data.priorityData.map((item) => (
               <div key={item.label} className="grid grid-cols-[100px_1fr_60px] items-center gap-4">
@@ -330,8 +330,8 @@ function Analytics() {
       </div>
 
       <aside className="space-y-6">
-        <div className="bg-white border border-pink-100 rounded-3xl p-6 shadow-sm">
-          <h2 className="text-xl font-bold mb-5">Tổng quan</h2>
+        <div className="ui-panel">
+          <h2 className="text-lg font-semibold mb-5">Tổng quan</h2>
           <div className="space-y-4 text-sm">
             <p className="flex justify-between gap-4"><span>Tổng số task</span><b>{data.total}</b></p>
             <p className="flex justify-between gap-4"><span>Đã hoàn thành</span><b>{data.completed}</b></p>
@@ -341,10 +341,10 @@ function Analytics() {
           </div>
         </div>
 
-        <div className="bg-white border border-pink-100 rounded-3xl p-6 shadow-sm">
+        <div className="ui-panel">
           <div className="flex items-center gap-2 mb-5">
             <Target size={20} className="text-pink-500" />
-            <h2 className="text-xl font-bold">AI Insight</h2>
+            <h2 className="text-lg font-semibold">AI Insight</h2>
           </div>
 
           <div className="space-y-4 text-gray-700 leading-7">
@@ -370,10 +370,10 @@ function Analytics() {
           </div>
         </div>
 
-        <div className="bg-white border border-pink-100 rounded-3xl p-6 shadow-sm">
+        <div className="ui-panel">
           <div className="flex items-center gap-2 mb-4">
             <CalendarDays size={20} className="text-pink-500" />
-            <h2 className="text-xl font-bold">Dự đoán tuần tới</h2>
+            <h2 className="text-lg font-semibold">Dự đoán tuần tới</h2>
           </div>
           <p className="text-gray-700 leading-7">
             Mức rủi ro hiện tại là <b>{data.riskScore}%</b>. Chỉ số này tăng khi có

@@ -1,13 +1,17 @@
+import { useId } from "react";
+
 function FormSelect({ label, icon, value, onChange, options }) {
+  const id = useId();
   return (
     <div>
-      <label className="block text-sm font-semibold text-gray-700 mb-2">
+      <label htmlFor={id} className="block text-sm font-semibold text-gray-700 mb-2">
         {label}
       </label>
 
-      <div className="flex items-center gap-3 border border-pink-100 rounded-2xl px-4 py-3 bg-white">
+      <div className="ui-input flex items-center gap-3 focus-within:border-pink-400">
         <span className="text-pink-500 text-xl">{icon}</span>
         <select
+          id={id}
           value={value}
           onChange={onChange}
           className="w-full outline-none bg-white text-gray-700"

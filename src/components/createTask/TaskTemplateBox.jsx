@@ -8,7 +8,7 @@ function TaskTemplateBox() {
   ];
 
   return (
-    <div className="bg-white rounded-3xl p-6 border border-pink-100 shadow-sm">
+    <div className="ui-panel">
       <h3 className="font-bold text-lg mb-5">📋 Mẫu nhiệm vụ phổ biến</h3>
 
       <div className="space-y-3">

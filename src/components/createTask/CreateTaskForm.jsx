@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   FiFileText,
   FiFolder,
@@ -178,9 +178,9 @@ function CreateTaskForm() {
   return (
     <form
       onSubmit={handleSubmit}
-      className="bg-white rounded-3xl p-8 border border-pink-100 shadow-sm"
+      className="ui-panel"
     >
-      <h2 className="text-pink-500 font-bold mb-6">1. Thông tin cơ bản</h2>
+      <h2 className="text-pink-500 font-semibold mb-6">1. Thông tin cơ bản</h2>
 
       <div className="space-y-6">
         <FormInput

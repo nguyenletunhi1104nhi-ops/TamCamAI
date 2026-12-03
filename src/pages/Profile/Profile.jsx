@@ -195,7 +195,7 @@ function Profile() {
     profile.fullName || user.displayName || "Người dùng TamCam";
 
   return (
-    <div className="space-y-8">
+    <div className="ui-stack">
       <div>
         <p className="text-gray-500">
           Quản lý thông tin tài khoản của bạn
@@ -203,11 +203,11 @@ function Profile() {
       </div>
 
       <div className="bg-white border border-pink-100 rounded-3xl overflow-hidden shadow-sm">
-        <div className="bg-pink-50 p-8">
+        <div className="bg-pink-50 p-5 sm:p-6">
           <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-8">
-            <div className="flex items-center gap-6">
+            <div className="flex min-w-0 flex-col sm:flex-row items-start sm:items-center gap-5">
               <div className="relative">
-                <div className="w-32 h-32 rounded-full bg-white border-4 border-white shadow-sm overflow-hidden flex items-center justify-center">
+                <div className="w-24 h-24 sm:w-32 sm:h-32 rounded-full bg-white border-4 border-white shadow-sm overflow-hidden flex items-center justify-center">
                   {avatarPreview ? (
                     <img
                       src={avatarPreview}
@@ -238,15 +238,15 @@ function Profile() {
                 />
               </div>
 
-              <div>
-                <h2 className="text-3xl font-bold text-gray-900">
+              <div className="min-w-0">
+                <h2 className="text-2xl font-semibold text-gray-900 break-words">
                   {displayName}
                 </h2>
-                <p className="text-gray-500 mt-2">{user.email}</p>
+                <p className="text-gray-500 mt-2 break-all">{user.email}</p>
 
                 <div className="flex items-center gap-2 mt-4 text-pink-500 font-semibold">
                   <FiUser />
-                  TamCam user
+                  Tài khoản TamCam
                 </div>
 
                 {profile.address && (
@@ -261,7 +261,7 @@ function Profile() {
             <button
               type="button"
               onClick={() => setEditing(true)}
-              className="flex items-center justify-center gap-2 bg-white border border-pink-200 px-5 py-3 rounded-2xl font-semibold hover:bg-pink-100 transition"
+              className="ui-button ui-button--secondary"
             >
               <FiEdit3 className="text-pink-500" />
               Chỉnh sửa hồ sơ
@@ -269,7 +269,7 @@ function Profile() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5 mt-8">
-            <StatBox icon="📋" value={stats.total} label="Tasks" note="Tổng số task" />
+            <StatBox icon={<FiEdit3 />} value={stats.total} label="Công việc" note="Tổng số công việc" />
             <StatBox
               icon={<FiCheckCircle />}
               value={stats.completed}

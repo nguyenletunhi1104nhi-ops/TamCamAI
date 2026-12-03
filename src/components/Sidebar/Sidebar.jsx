@@ -1,108 +1,53 @@
 import { NavLink, Link, useNavigate } from "react-router-dom";
 import { signOut } from "firebase/auth";
+import { LayoutDashboard, ListTodo, CalendarDays, FileUp, MessageCircle, ChartNoAxesCombined, UserRound, Plus, LogOut, Settings, Activity, X } from "lucide-react";
 import { auth } from "../../firebase/firebase";
 import TamCamMascot from "../brand/TamCamMascot";
-
-import {
-  FiHome,
-  FiCheckSquare,
-  FiCalendar,
-  FiUpload,
-  FiMessageCircle,
-  FiBarChart2,
-  FiUser,
-  FiPlus,
-  FiLogOut,
-  FiSettings,
-  FiActivity,
-} from "react-icons/fi";
+import Button from "../Button/Button";
 
 const menus = [
-  { name: "Dashboard", path: "/dashboard", icon: <FiHome /> },
-  { name: "Tasks", path: "/tasks", icon: <FiCheckSquare /> },
-  { name: "Calendar", path: "/calendar", icon: <FiCalendar /> },
-  { name: "Upload Document", path: "/upload", icon: <FiUpload /> },
-  { name: "AI Chat", path: "/chat", icon: <FiMessageCircle /> },
-  { name: "Analytics", path: "/analytics", icon: <FiBarChart2 /> },
-  { name: "Profile", path: "/profile", icon: <FiUser /> },
-  { name: "Settings", path: "/settings", icon: <FiSettings /> },
-  { name: "System Health", path: "/health", icon: <FiActivity /> },
+  { name: "Tổng quan", path: "/dashboard", Icon: LayoutDashboard },
+  { name: "Công việc", path: "/tasks", Icon: ListTodo },
+  { name: "Lịch", path: "/calendar", Icon: CalendarDays },
+  { name: "Tài liệu", path: "/upload", Icon: FileUp },
+  { name: "Trò chuyện AI", path: "/chat", Icon: MessageCircle },
+  { name: "Thống kê", path: "/analytics", Icon: ChartNoAxesCombined },
+  { name: "Hồ sơ", path: "/profile", Icon: UserRound },
+  { name: "Cài đặt", path: "/settings", Icon: Settings },
+  { name: "Tình trạng hệ thống", path: "/health", Icon: Activity },
 ];
 
-function Sidebar() {
+export default function Sidebar({ open = false, onClose }) {
   const navigate = useNavigate();
-
-  const handleLogout = async () => {
-    try {
-      await signOut(auth);
-      navigate("/login");
-    } catch (error) {
-      console.error("Logout error:", error);
-    }
-  };
-
+  async function handleLogout() {
+    try { await signOut(auth); onClose?.(); navigate("/login"); }
+    catch (error) { console.error("Logout error:", error); }
+  }
   return (
-    <aside className="w-[270px] h-screen bg-white border-r border-pink-100 p-7 flex flex-col shadow-[20px_0_60px_rgba(244,114,182,0.08)]">
-      <Link to="/dashboard" className="flex items-center gap-3 mb-8">
+    <aside id="app-navigation" aria-label="Điều hướng chính" className={`app-sidebar ${open ? "app-sidebar--open" : ""}`}>
+      <Button iconOnly variant="secondary" className="app-sidebar-close" aria-label="Đóng menu" onClick={onClose}><X size={18} /></Button>
+      <Link to="/dashboard" onClick={onClose} className="app-brand">
         <TamCamMascot size="nav" alt="TamCam AI" />
         <div>
-          <p className="text-2xl font-extrabold leading-none tracking-tight">
-            TamCam <span className="text-pink-500">AI</span>
-          </p>
-          <p className="text-sm text-gray-500 mt-1">AI Study Companion</p>
+          <p className="text-xl font-extrabold tracking-tight">TamCam <span className="text-pink-500">AI</span></p>
+          <p className="text-xs text-gray-500 mt-0.5">Trợ lý học tập & công việc</p>
         </div>
       </Link>
-
-      <Link
-        to="/create-task"
-        className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-pink-500 to-rose-500 hover:from-pink-600 hover:to-rose-600 text-white font-semibold py-4 rounded-2xl mb-8 transition shadow-lg shadow-pink-200"
-      >
-        <FiPlus />
-        Tạo Task
-      </Link>
-
-      <nav className="space-y-2 flex-1">
-        {menus.map((item) => (
-          <NavLink
-            key={item.path}
-            to={item.path}
-            className={({ isActive }) =>
-              `flex items-center gap-3 px-4 py-3 rounded-2xl text-base transition ${
-                isActive
-                  ? "bg-pink-50 text-pink-500 font-semibold shadow-sm"
-                  : "text-gray-600 hover:bg-pink-50 hover:text-pink-500"
-              }`
-            }
-          >
-            <span className="text-xl">{item.icon}</span>
-            {item.name}
-          </NavLink>
-        ))}
+      <Button to="/create-task" onClick={onClose}><Plus size={18} />Tạo công việc</Button>
+      <nav aria-label="Các trang" className="app-nav">
+        {menus.map(({ name, path, Icon }) => <NavLink key={path} to={path} onClick={onClose}
+          className={({ isActive }) => `app-nav__link ${isActive ? "app-nav__link--active" : ""}`}>
+          <Icon size={19} strokeWidth={1.8} /><span>{name}</span>
+        </NavLink>)}
       </nav>
-
-      <div className="bg-pink-50 border border-pink-100 rounded-3xl p-5 mb-5">
-        <TamCamMascot size="card" className="mx-auto" />
-        <p className="font-bold text-center mt-3">TamCam AI</p>
-        <p className="text-sm text-gray-600 text-center mt-1">
-          Luôn đồng hành cùng bạn trong học tập và công việc.
-        </p>
-        <Link
-          to="/chat"
-          className="mt-4 block text-center bg-pink-500 text-white rounded-2xl py-3 font-semibold"
-        >
-          Chat với AI
-        </Link>
+      <div className="app-sidebar__footer">
+        <div className="rounded-xl bg-pink-50 p-4">
+          <p className="text-sm font-semibold">Một chút tiến bộ mỗi ngày</p>
+          <p className="text-xs text-gray-500 mt-1 leading-5">Cùng TamCam sắp xếp việc học và công việc của bạn.</p>
+          <Link to="/chat" onClick={onClose} className="inline-flex items-center gap-2 mt-3 text-sm font-semibold text-pink-700">Trò chuyện với AI <MessageCircle size={16} /></Link>
+        </div>
+        <button type="button" onClick={handleLogout} className="app-nav__link"><LogOut size={19} strokeWidth={1.8} />Đăng xuất</button>
       </div>
-
-      <button
-        onClick={handleLogout}
-        className="flex items-center gap-3 px-4 py-3 rounded-2xl text-base text-gray-600 hover:bg-red-50 hover:text-red-500 transition"
-      >
-        <FiLogOut className="text-xl" />
-        Đăng xuất
-      </button>
     </aside>
   );
 }
-
-export default Sidebar;

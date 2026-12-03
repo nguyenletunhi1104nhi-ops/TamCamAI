@@ -79,7 +79,7 @@ function AIAnalysis() {
       </div>
 
       <div className="mt-8 bg-pink-50 rounded-2xl p-6">
-        <h2 className="text-xl font-bold mb-4">Preview nội dung</h2>
+        <h2 className="text-lg font-semibold mb-4">Preview nội dung</h2>
 
         <pre className="whitespace-pre-wrap text-sm text-gray-700 max-h-[260px] overflow-y-auto">
           {analysisData.textPreview}

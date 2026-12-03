@@ -21,10 +21,10 @@ export function MutationReviewModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4 py-6">
-      <div className="w-full max-w-xl rounded-3xl border border-pink-100 bg-white p-6 shadow-2xl">
+      <div className="ui-panel w-full max-w-xl shadow-2xl">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h2 className="text-lg font-bold text-gray-900">
+            <h2 className="text-lg font-semibold text-gray-900">
               Xác nhận thao tác với task
             </h2>
             <p className="mt-1 text-sm text-gray-500">
@@ -104,7 +104,7 @@ export function MutationReviewModal({
             type="button"
             onClick={onExecute}
             disabled={isExecuting || isFinal}
-            className="rounded-2xl bg-pink-500 px-5 py-3 font-semibold text-white hover:bg-pink-600 disabled:cursor-not-allowed disabled:opacity-60"
+            className="ui-button ui-button--primary disabled:cursor-not-allowed disabled:opacity-60"
           >
             {isExecuting
               ? getExecutingText(review.actionType)

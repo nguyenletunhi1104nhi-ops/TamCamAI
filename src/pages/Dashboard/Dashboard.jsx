@@ -63,7 +63,7 @@ function Dashboard() {
 
   if (loading) {
     return (
-      <div className="bg-white border border-pink-100 rounded-3xl p-8 text-gray-500">
+      <div className="ui-panel text-gray-500">
         Đang tải Dashboard...
       </div>
     );
@@ -72,7 +72,7 @@ function Dashboard() {
   if (error) return <TaskSyncError error={error} onRetry={retry} />;
 
   return (
-    <div className="space-y-7">
+    <div className="ui-stack">
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6">
         <StatsCard
           title="Tổng task"
@@ -117,9 +117,9 @@ function Dashboard() {
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
         <div className="xl:col-span-2 space-y-6">
-          <div className="bg-white border border-pink-100 rounded-3xl p-6 shadow-sm">
+          <div className="ui-panel">
             <div className="flex items-center justify-between mb-5">
-              <h2 className="text-2xl font-bold">Task sắp tới</h2>
+              <h2 className="text-lg font-semibold">Task sắp tới</h2>
 
               <Link to="/tasks" className="text-pink-500 font-semibold">
                 Xem tất cả

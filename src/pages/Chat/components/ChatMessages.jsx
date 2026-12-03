@@ -137,7 +137,7 @@ export function ChatMessages({
                       <button
                         type="button"
                         onClick={() => onOpenCalendarReview(eventDraft)}
-                        className="mt-3 inline-flex items-center gap-2 rounded-xl bg-pink-500 px-4 py-2 text-sm font-semibold text-white hover:bg-pink-600 transition"
+                        className="ui-button ui-button--primary mt-3 inline-flex items-center gap-2 transition"
                       >
                         <CalendarDays size={15} />
                         Xem & tạo lịch
@@ -159,7 +159,7 @@ export function ChatMessages({
                       <button
                         type="button"
                         onClick={() => openTaskDraftReviewQueue(item.suggestedTasks)}
-                        className="inline-flex items-center gap-2 rounded-xl bg-pink-500 px-4 py-2 text-sm font-semibold text-white hover:bg-pink-600 transition"
+                        className="ui-button ui-button--primary inline-flex items-center gap-2 transition"
                       >
                         <Plus size={15} />
                         Duyệt tất cả
@@ -225,7 +225,7 @@ export function ChatMessages({
                         <button
                           type="button"
                           onClick={() => openTaskDraftReview(taskDraft, index)}
-                          className="mt-3 inline-flex items-center gap-2 rounded-xl bg-pink-500 px-4 py-2 text-sm font-semibold text-white hover:bg-pink-600 transition"
+                          className="ui-button ui-button--primary mt-3 inline-flex items-center gap-2 transition"
                         >
                           <Plus size={15} />
                           Xem/sửa rồi tạo

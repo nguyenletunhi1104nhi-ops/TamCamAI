@@ -1,4 +1,5 @@
-import { FiChevronLeft, FiChevronRight, FiSearch } from "react-icons/fi";
+import { ChevronLeft, ChevronRight, Search, Plus } from "lucide-react";
+import Button from "../Button/Button";
 
 function CalendarHeader({ currentWeek, onPrevWeek, onNextWeek, onToday, search = "", onSearch, onCreate }) {
   const weekEnd = new Date(currentWeek);
@@ -15,49 +16,44 @@ function CalendarHeader({ currentWeek, onPrevWeek, onNextWeek, onToday, search =
     : monthFormat.format(currentWeek);
 
   return (
-    <div className="bg-white rounded-3xl p-6 border border-pink-100 shadow-sm flex flex-wrap gap-4 items-center justify-between">
-      <div className="flex flex-wrap items-center gap-4">
-        <button
+    <div className="border-b border-pink-100 p-5 space-y-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <h2 className="mr-auto text-lg font-semibold capitalize">{monthTitle}</h2>
+        <Button
+          variant="secondary"
           onClick={onToday}
-          className="px-5 py-3 rounded-2xl border border-pink-100 font-semibold hover:bg-pink-50"
         >
           Hôm nay
-        </button>
+        </Button>
 
         <div className="flex items-center gap-2">
-          <button
+          <Button variant="secondary" iconOnly
             aria-label="Tuần trước"
             onClick={onPrevWeek}
-            className="w-12 h-12 rounded-2xl border border-pink-100 flex items-center justify-center hover:bg-pink-50"
           >
-            <FiChevronLeft />
-          </button>
+            <ChevronLeft size={18} />
+          </Button>
 
-          <button
+          <Button variant="secondary" iconOnly
             aria-label="Tuần sau"
             onClick={onNextWeek}
-            className="w-12 h-12 rounded-2xl border border-pink-100 flex items-center justify-center hover:bg-pink-50"
           >
-            <FiChevronRight />
-          </button>
+            <ChevronRight size={18} />
+          </Button>
         </div>
 
-        <h1 className="text-2xl font-bold ml-4 capitalize">
-          {monthTitle}
-        </h1>
+        <Button onClick={onCreate}><Plus size={18} />Tạo lịch</Button>
       </div>
 
-      <button type="button" onClick={onCreate} className="rounded-xl bg-pink-500 px-4 py-3 font-semibold text-white hover:bg-pink-600">+ Tạo lịch</button>
-
-      <div className="flex items-center gap-3 w-full max-w-[360px] border border-pink-100 rounded-2xl px-5 py-3">
+      <div className="relative max-w-md">
         <input
           aria-label="Tìm trong lịch"
           placeholder="Tìm công việc, sự kiện..."
           value={search}
           onChange={(e) => onSearch(e.target.value)}
-          className="w-full outline-none text-gray-600"
+          className="ui-input pl-10"
         />
-        <FiSearch className="text-gray-500 text-xl" />
+        <Search size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
       </div>
     </div>
   );

@@ -1,4 +1,10 @@
+import { CalendarDays, CheckCircle2, ClipboardList, Clock3 } from "lucide-react";
+import Card from "../Card/Card";
+
+const icons = { "📋": ClipboardList, "⏰": Clock3, "✅": CheckCircle2, "🗓️": CalendarDays };
+
 function StatsCard({ title, value, note, icon, tone = "pink", trend }) {
+  const Icon = icons[icon] || ClipboardList;
   const tones = {
     pink: "bg-pink-100 text-pink-500",
     orange: "bg-orange-100 text-orange-500",
@@ -7,19 +13,19 @@ function StatsCard({ title, value, note, icon, tone = "pink", trend }) {
   };
 
   return (
-    <div className="bg-white border border-pink-100 rounded-3xl p-6 shadow-sm hover:shadow-lg hover:shadow-pink-100 transition">
+    <Card>
       <div className="flex items-center justify-between">
         <div
-          className={`w-16 h-16 rounded-3xl ${
+          className={`w-11 h-11 rounded-xl ${
             tones[tone] || tones.pink
           } flex items-center justify-center text-3xl`}
         >
-          {icon}
+          <Icon size={22} strokeWidth={1.8} />
         </div>
 
         <div className="text-right">
           <p className="text-gray-600">{title}</p>
-          <h3 className="text-4xl font-bold mt-2">{value}</h3>
+          <h3 className="text-3xl font-bold mt-1">{value}</h3>
         </div>
       </div>
 
@@ -27,7 +33,7 @@ function StatsCard({ title, value, note, icon, tone = "pink", trend }) {
         {trend && <span className="text-green-500 font-semibold">{trend} </span>}
         {note}
       </p>
-    </div>
+    </Card>
   );
 }
 

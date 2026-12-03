@@ -23,7 +23,7 @@ export function CalendarReviewModal({
       <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl border border-pink-100 bg-white shadow-2xl">
         <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-pink-100 bg-white px-6 py-4">
           <div>
-            <h2 className="text-lg font-bold text-gray-900">
+            <h2 className="text-lg font-semibold text-gray-900">
               Duyệt lịch trước khi tạo
             </h2>
             <p className="text-sm text-gray-500">
@@ -171,7 +171,7 @@ export function CalendarReviewModal({
             type="button"
             onClick={onConfirm}
             disabled={isExecuting || isFinal}
-            className="rounded-2xl bg-pink-500 px-5 py-3 font-semibold text-white hover:bg-pink-600 disabled:cursor-not-allowed disabled:opacity-60"
+            className="ui-button ui-button--primary disabled:cursor-not-allowed disabled:opacity-60"
           >
             {isExecuting ? getExecutingText("createCalendarEvent") : "Tạo lịch"}
           </button>

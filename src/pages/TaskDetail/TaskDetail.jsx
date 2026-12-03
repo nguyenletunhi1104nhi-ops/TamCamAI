@@ -56,8 +56,8 @@ function TaskDetail() {
   }
 
   return (
-    <div className="p-8 bg-[#FFF7FA] min-h-screen">
-      <div className="max-w-3xl mx-auto bg-white rounded-3xl shadow-sm border border-pink-100 p-8 space-y-6">
+    <div className="ui-stack">
+      <div className="ui-panel space-y-6">
         <TaskHeader task={task} />
         <TaskInfo task={task} />
         <Checklist task={task} />
