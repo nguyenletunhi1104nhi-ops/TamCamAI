@@ -18,6 +18,7 @@ import {
 
 import { auth, db } from "../../firebase/firebase";
 import { useUserTasks } from "../../hooks/useUserTasks";
+import { useAiCloudHealth } from "../../hooks/useAiCloudHealth";
 import {
   addMinutesToTime as addScheduleMinutesToTime,
   detectNewTaskConflicts,
@@ -100,7 +101,6 @@ function Chat() {
   const LOCAL_CHAT_STORAGE_KEY = "tamcam-chat-conversations";
   const LOCAL_DOCUMENT_STORAGE_KEY = "tamcam-chat-documents";
   const LOCAL_FEEDBACK_STORAGE_KEY = "tamcam-chat-feedback";
-  const AI_CLOUD_HEALTH_CACHE_KEY = "tamcam-ai-cloud-health-v2";
   const API_BASE_URL =
     import.meta.env.VITE_API_BASE_URL || "http://localhost:5000";
   const AI_SERVICE_BASE_URL =
@@ -139,7 +139,7 @@ function Chat() {
   const [pendingCalendarReview, setPendingCalendarReview] = useState(null);
   const [createdTaskPreview, setCreatedTaskPreview] = useState(null);
   const [appSettings, setAppSettings] = useState(DEFAULT_CHAT_SETTINGS);
-  const [aiCloudStatus, setAiCloudStatus] = useState(null);
+  const { status: aiCloudStatus, retry: retryAiCloudHealth } = useAiCloudHealth(AI_SERVICE_BASE_URL);
   const [feedbackByMessageId, setFeedbackByMessageId] = useState({});
   const [qTable, setQTable] = useState(() => loadQTable());
 
@@ -279,36 +279,6 @@ function Chat() {
     );
   };
 
-  const getCachedAiCloudStatus = () => {
-    try {
-      const cached = JSON.parse(
-        sessionStorage.getItem(AI_CLOUD_HEALTH_CACHE_KEY) || "null"
-      );
-
-      if (!cached?.checkedAt || Date.now() - cached.checkedAt > 5 * 60 * 1000) {
-        return null;
-      }
-
-      return cached;
-    } catch {
-      return null;
-    }
-  };
-
-  const saveCachedAiCloudStatus = (status) => {
-    try {
-      sessionStorage.setItem(
-        AI_CLOUD_HEALTH_CACHE_KEY,
-        JSON.stringify({
-          ...status,
-          checkedAt: Date.now(),
-        })
-      );
-    } catch {
-      // Session storage is optional; the chat can still work without it.
-    }
-  };
-
   const getAiCloudStatusMessage = (status) => {
     if (!status || status.ok) {
       return "";
@@ -323,10 +293,10 @@ function Chat() {
     }
 
     if (status.errorKind === "network") {
-      return "Chưa kiểm tra được AI provider vì AI service chưa kết nối ổn định. Hãy kiểm tra FastAPI trước khi demo.";
+      return "Kết nối AI đang chậm. Ứng dụng sẽ tự kiểm tra lại sau ít giây.";
     }
 
-    return "AI cloud chưa sẵn sàng. Hãy kiểm tra /health hoặc chạy npm run health:ai trước khi demo.";
+    return "Chưa kết nối được AI. Ứng dụng sẽ tự thử lại; bạn cũng có thể bấm Kiểm tra lại.";
   };
 
   const getApiErrorKind = (error) => {
@@ -851,64 +821,6 @@ function Chat() {
 
     fetchConversations();
   }, []);
-
-  useEffect(() => {
-    const cachedStatus = getCachedAiCloudStatus();
-
-    if (cachedStatus) {
-      setAiCloudStatus(cachedStatus);
-      return;
-    }
-
-    let isMounted = true;
-
-    async function checkAiCloudStatus() {
-      try {
-        const authToken = await auth.currentUser?.getIdToken();
-        const { data, status } = await apiRequest(`${AI_SERVICE_BASE_URL}/health?probe=ai`, {
-          headers: authToken ? { Authorization: `Bearer ${authToken}` } : {},
-          cache: "no-store",
-          timeoutMs: API_TIMEOUTS.FAST,
-          source: "chat-ai-health",
-        });
-        const ai = data?.ai || data?.gemini || {};
-        const nextStatus = {
-          ok: status >= 200 && status < 300 && ai.ok === true,
-          provider: ai.provider || data?.provider || "unknown",
-          model: ai.model || "unknown",
-          probe: ai.probe || "unknown",
-          errorKind: ai.errorKind || "",
-          message: ai.message || "",
-        };
-
-        saveCachedAiCloudStatus(nextStatus);
-
-        if (isMounted) {
-          setAiCloudStatus(nextStatus);
-        }
-      } catch (error) {
-        const nextStatus = {
-          ok: false,
-          model: "unknown",
-          probe: "failed",
-          errorKind: error?.errorKind || "network",
-          message: error.message,
-        };
-
-        saveCachedAiCloudStatus(nextStatus);
-
-        if (isMounted) {
-          setAiCloudStatus(nextStatus);
-        }
-      }
-    }
-
-    checkAiCloudStatus();
-
-    return () => {
-      isMounted = false;
-    };
-  }, [AI_SERVICE_BASE_URL]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({
@@ -5139,7 +5051,7 @@ function Chat() {
         task.status !== "Completed"
     );
 
-    const today = new Date().toISOString().split("T")[0];
+    const today = toCalendarIsoDate(new Date());
 
     if (text.includes("tuan nay") || text.includes("tuan sau")) {
       const isNextWeek = text.includes("tuan sau");
@@ -5357,9 +5269,7 @@ function Chat() {
       text.includes("hôm nay") ||
       text.includes("tôi cần làm gì")
     ) {
-      const today = new Date()
-        .toISOString()
-        .split("T")[0];
+      const today = toCalendarIsoDate(new Date());
 
       const todayTasks = activeTasks.filter(
         (task) =>
@@ -7681,6 +7591,7 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
       <AiStatusBanner
         aiCloudStatus={aiCloudStatus}
         getStatusMessage={getAiCloudStatusMessage}
+        onRetry={retryAiCloudHealth}
       />
 
       <ChatMessages

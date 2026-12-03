@@ -101,23 +101,17 @@ export function ConversationTabs({
   );
 }
 
-export function AiStatusBanner({ aiCloudStatus, getStatusMessage }) {
-  if (!aiCloudStatus || aiCloudStatus.ok) {
-    return null;
-  }
-
+export function AiStatusBanner({ aiCloudStatus, getStatusMessage, onRetry }) {
+  if (!aiCloudStatus || aiCloudStatus.ok) return null;
+  const checking = aiCloudStatus.phase === "checking";
   return (
-    <div className="mx-5 mt-4 flex gap-3 rounded-2xl border border-amber-100 bg-amber-50 px-4 py-3 text-sm text-amber-700">
-      <AlertTriangle size={18} className="mt-0.5 shrink-0" />
-      <div className="min-w-0">
-        <p className="font-semibold">AI cloud chưa sẵn sàng</p>
-        <p className="mt-1">{getStatusMessage(aiCloudStatus)}</p>
-        {aiCloudStatus.message && (
-          <p className="mt-1 break-words text-xs text-amber-600">
-            Chi tiết: {aiCloudStatus.message}
-          </p>
-        )}
+    <div role={checking ? "status" : "alert"} className={`mx-5 mt-4 flex flex-wrap items-start gap-3 rounded-2xl border px-4 py-3 text-sm ${checking ? "border-gray-200 bg-gray-50 text-gray-600" : "border-amber-100 bg-amber-50 text-amber-700"}`}>
+      {!checking && <AlertTriangle size={18} className="mt-0.5 shrink-0" />}
+      <div className="min-w-0 flex-1">
+        <p className="font-semibold">{checking ? "Đang kết nối AI…" : "Chưa kết nối được AI"}</p>
+        <p className="mt-1">{checking ? "Dịch vụ có thể cần ít thời gian để khởi động. Bạn vẫn có thể xem công việc và lịch." : getStatusMessage(aiCloudStatus)}</p>
       </div>
+      {onRetry && <button type="button" onClick={onRetry} disabled={checking} className="shrink-0 rounded-lg border border-current px-3 py-2 text-xs font-semibold disabled:opacity-50">{checking ? "Đang kiểm tra…" : "Kiểm tra lại"}</button>}
     </div>
   );
 }

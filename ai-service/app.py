@@ -14,6 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from ai.orchestrator import orchestrate_chat
+from ai.user_clock import user_today
 from ai.calendar_draft import parse_explicit_calendar_slot
 from ai.skill_catalog import (
     annotate_response_with_skills,
@@ -4181,8 +4182,8 @@ def create_checklist_for_task(task):
     ]
 
 
-def find_tasks_by_date_query(tasks, message: str):
-    today = date.today()
+def find_tasks_by_date_query(tasks, message: str, timezone_name="Asia/Ho_Chi_Minh"):
+    today = user_today(timezone_name)
     message = message.lower().strip()
 
     if "hôm nay" in message:
@@ -5233,6 +5234,7 @@ def chat(request: ChatRequest, user: dict = Depends(require_firebase_user)):
         matched_tasks = find_tasks_by_date_query(
             incomplete_tasks,
             message,
+            (request.contextBundle or {}).get("timezone") or "Asia/Ho_Chi_Minh",
         )
 
         if not matched_tasks:
