@@ -6,5 +6,5 @@ export default function GuestRoute({ children }) {
   if (user === undefined) {
     return <div role="status" className="flex h-[100dvh] items-center justify-center text-sm text-gray-500">Đang khôi phục phiên đăng nhập…</div>;
   }
-  return user ? <Navigate to="/dashboard" replace /> : children;
+  return user ? <Navigate to="/welcome" replace /> : children;
 }

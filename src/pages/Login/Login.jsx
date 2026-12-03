@@ -18,7 +18,7 @@ function Login() {
     try {
       setLoading(true);
       await signInWithEmailAndPassword(auth, email, password);
-      navigate("/dashboard");
+      navigate("/welcome");
     } catch (err) {
       setError("Đăng nhập thất bại. Email hoặc mật khẩu không đúng.");
       console.error(err);

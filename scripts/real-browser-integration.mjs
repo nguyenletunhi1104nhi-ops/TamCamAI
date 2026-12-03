@@ -38,6 +38,10 @@ try {
   await page.getByPlaceholder("Nhập email").fill(process.env.FIREBASE_TEST_EMAIL);
   await page.getByPlaceholder("Nhập mật khẩu").fill(process.env.FIREBASE_TEST_PASSWORD);
   await page.getByRole("button", { name: "Đăng nhập", exact: true }).click();
+  await page.waitForURL(/\/(welcome|dashboard)$/);
+  if (new URL(page.url()).pathname === "/welcome") {
+    await page.getByRole("link", { name: "Bắt đầu", exact: true }).click();
+  }
   await page.waitForURL("**/dashboard");
   await page.goto(`${baseUrl}/chat`);
   await page.getByText("Bạn chưa có công việc nào", { exact: true }).waitFor();

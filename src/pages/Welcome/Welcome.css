@@ -1,0 +1,100 @@
+@font-face {
+  font-family: "TamCam Welcome Telex";
+  src: url("../../assets/welcome/Telex-Regular.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "TamCam Welcome Inter";
+  src: url("../../assets/welcome/Inter.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+.welcome-screen {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  color: #000;
+  background: #fadfdf;
+  font-family: "TamCam Welcome Telex", sans-serif;
+}
+.welcome-background {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+}
+.welcome-brand {
+  position: absolute;
+  top: clamp(16px, 1.667vw, 24px);
+  left: clamp(16px, 1.667vw, 24px);
+  width: clamp(222px, 20.556vw, 296px);
+  height: clamp(53.25px, 4.931vw, 71px);
+  border-radius: 200px;
+  display: flex;
+  align-items: center;
+  gap: clamp(9.75px, .903vw, 13px);
+  padding-inline: clamp(4.5px, .417vw, 6px);
+  background: #fadfdf;
+}
+.welcome-brand img {
+  width: clamp(45.75px, 4.236vw, 61px);
+  flex-shrink: 0;
+  height: 84.507%;
+  border-radius: 100px;
+  object-position: bottom;
+  opacity: .5;
+}
+.welcome-brand span {
+  font-size: clamp(36px, 3.333vw, 48px);
+  font-weight: 400;
+  line-height: 1.20833;
+}
+.welcome-content {
+  position: absolute;
+  top: 47.168%;
+  left: 52.569%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(11px, 1.042vw, 15px);
+  max-width: calc(100% - 32px);
+}
+.welcome-content h1 {
+  margin: 0;
+  font-size: clamp(30px, 3.333vw, 48px);
+  line-height: 1.20833;
+  font-weight: 400;
+  white-space: nowrap;
+}
+.welcome-start {
+  position: relative;
+  width: 200px;
+  height: 52px;
+  min-height: 52px;
+  padding: 0;
+  border: 0;
+  border-radius: 72px;
+  color: rgb(0 0 0 / 20%);
+  background: #fadfdf;
+  font-family: "TamCam Welcome Inter", sans-serif;
+  font-size: 20px;
+  font-weight: 400;
+  line-height: 27px;
+}
+.welcome-start:hover { color: #3f2732; background: #fbd1dc; }
+.welcome-start-icon { position: absolute; left: 6px; top: 5px; width: 43.0345px; height: 43.0345px; }
+.welcome-start-circle { display: block; position: absolute; left: 0; top: 0; max-width: none; }
+.welcome-start-mascot { position: absolute; left: .5px; top: 1px; width: 42px; height: 41px; border-radius: 100px; object-position: bottom; opacity: .5; }
+@media (max-width: 639px) {
+  .welcome-content { left: 50%; }
+  .welcome-background { object-position: 50% center; }
+}

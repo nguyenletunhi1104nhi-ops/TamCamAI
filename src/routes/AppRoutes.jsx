@@ -4,9 +4,12 @@ import { Routes, Route, Navigate } from "react-router-dom";
 import MainLayout from "../layouts/MainLayout";
 import ProtectedRoute from "./ProtectedRoute";
 import GuestRoute from "./GuestRoute";
+import WelcomeGate from "./WelcomeGate";
 
 import Login from "../pages/Login/Login";
 import Register from "../pages/Register/Register";
+
+const Welcome = lazy(() => import("../pages/Welcome/Welcome"));
 
 const Dashboard = lazy(() => import("../pages/Dashboard/Dashboard"));
 const UploadDocument = lazy(() => import("../pages/UploadDocument/UploadDocument"));
@@ -38,11 +41,13 @@ function AppRoutes() {
       <Route path="/login" element={<GuestRoute><Login /></GuestRoute>} />
       <Route path="/register" element={<GuestRoute><Register /></GuestRoute>} />
 
+      <Route path="/welcome" element={<ProtectedRoute><Suspense fallback={<PageLoading />}><Welcome /></Suspense></ProtectedRoute>} />
+
       <Route
         element={
           <ProtectedRoute>
             <Suspense fallback={<PageLoading />}>
-              <MainLayout />
+              <WelcomeGate><MainLayout /></WelcomeGate>
             </Suspense>
           </ProtectedRoute>
         }

@@ -24,7 +24,7 @@ function Register() {
     try {
       setLoading(true);
       await createUserWithEmailAndPassword(auth, email, password);
-      navigate("/dashboard");
+      navigate("/welcome");
     } catch (err) {
       setError("Đăng ký thất bại. Email không hợp lệ hoặc mật khẩu quá yếu.");
       console.error(err);
