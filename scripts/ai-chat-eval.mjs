@@ -29,6 +29,8 @@ const cases = [
       const tasks = Array.isArray(data.suggestedTasks) ? data.suggestedTasks : [];
       return (
         data.intent === "CREATE_TASK_DRAFT" &&
+        hasSkill(data, "calendar-assistant") &&
+        hasSkill(data, "reminder") &&
         tasks.length === 2 &&
         tasks.every((task) => task.repeat === "yearly") &&
         tasks.some((task) => String(task.title || "").includes("Nguyễn Minh Anh")) &&
@@ -49,6 +51,8 @@ const cases = [
       const task = Array.isArray(data.suggestedTasks) ? data.suggestedTasks[0] : null;
       return (
         data.intent === "CREATE_TASK_DRAFT" &&
+        hasSkill(data, "calendar-assistant") &&
+        hasSkill(data, "reminder") &&
         task &&
         task.repeat === "daily" &&
         task.startTime === "08:00"
@@ -71,7 +75,13 @@ const cases = [
     },
     expect: (data) => {
       const tasks = Array.isArray(data.suggestedTasks) ? data.suggestedTasks : [];
-      return data.intent === "CLARIFY" && tasks.length === 0 && data.requiresClarification === true;
+      return (
+        data.intent === "CLARIFY" &&
+        hasSkill(data, "calendar-assistant") &&
+        hasSkill(data, "reminder") &&
+        tasks.length === 0 &&
+        data.requiresClarification === true
+      );
     },
   },
   {
@@ -134,6 +144,35 @@ const cases = [
     },
   },
   {
+    name: "general work planner creates feasible draft plan",
+    payload: {
+      message: "lap ke hoach lam bao cao KPI tuan nay, toi di lam gio hanh chinh va muon lam buoi toi",
+      tasks: [],
+      documents: [],
+      conversationId: "eval-general-work-planner",
+      userId: "eval",
+    },
+    expect: (data) => {
+      const tasks = Array.isArray(data.suggestedTasks) ? data.suggestedTasks : [];
+      const actions = Array.isArray(data.structuredActions) ? data.structuredActions : [];
+      const actionTypes = actions.map((action) => action.type);
+      return (
+        data.intent === "CREATE_TASK_DRAFT" &&
+        data.primaryIntent === "CREATE_STUDY_WORK_PLAN" &&
+        hasSkill(data, "task-manager") &&
+        hasSkill(data, "calendar-assistant") &&
+        tasks.length >= 1 &&
+        tasks.every((task) => task.category === "Work") &&
+        actionTypes.includes("GET_CALENDAR_EVENTS") &&
+        actionTypes.includes("FIND_FREE_TIME") &&
+        actionTypes.includes("CREATE_WORK_PLAN") &&
+        actionTypes.includes("CREATE_CALENDAR_EVENTS") &&
+        data.actionPlan?.validation?.valid === true &&
+        data.requiresConfirmation === true
+      );
+    },
+  },
+  {
     name: "IELTS planner respects work and fixed class constraints",
     payload: {
       message:
@@ -160,6 +199,8 @@ const cases = [
       return (
         data.intent === "CREATE_TASK_DRAFT" &&
         data.primaryIntent === "CREATE_STUDY_PLAN" &&
+        hasSkill(data, "task-manager") &&
+        hasSkill(data, "calendar-assistant") &&
         tasks.length >= 5 &&
         calendarEvents.length >= 5 &&
         actionTypes.includes("GET_CALENDAR_EVENTS") &&
@@ -214,6 +255,8 @@ const cases = [
       return (
         data.intent === "CREATE_TASK_DRAFT" &&
         data.primaryIntent === "CREATE_STUDY_PLAN" &&
+        hasSkill(data, "task-manager") &&
+        hasSkill(data, "calendar-assistant") &&
         actionTypes.includes("GET_CALENDAR_EVENTS") &&
         actionTypes.includes("FIND_FREE_TIME") &&
         actionTypes.includes("CREATE_STUDY_PLAN") &&
@@ -230,13 +273,24 @@ const cases = [
   },
 ];
 
+function hasSkill(data, skillName) {
+  const metadataSkills = Array.isArray(data.metadata?.selectedSkills)
+    ? data.metadata.selectedSkills
+    : [];
+  const responseSkills = Array.isArray(data.selectedSkills)
+    ? data.selectedSkills.map((skill) => skill?.name).filter(Boolean)
+    : [];
+  return [...metadataSkills, ...responseSkills].includes(skillName);
+}
+
 async function postChat(payload) {
   const response = await fetch(`${aiBaseUrl}/chat`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json; charset=utf-8",
+      ...(process.env.FIREBASE_ID_TOKEN ? { Authorization: `Bearer ${process.env.FIREBASE_ID_TOKEN}` } : {}),
     },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ ...payload, userId: process.env.FIREBASE_TEST_UID || payload.userId }),
   });
 
   const text = await response.text();

@@ -5,7 +5,9 @@ from .context_builder import build_context
 from .intent_detector import detect_intents
 from .planning_engine import build_ielts_plan
 from .reference_resolver import resolve_references
-from .response_generator import build_ielts_response
+from .response_generator import build_ielts_response, build_planner_response
+from .skill_catalog import get_available_skill_names, select_skills, selected_skill_names
+from .study_work_planner import build_study_work_plan
 from .tool_registry import ToolRegistry
 
 
@@ -19,7 +21,18 @@ def orchestrate_chat(payload: dict):
     context = build_context(payload)
     analysis = detect_intents(context)
     references = resolve_references(context, analysis)
+    selected_skills = select_skills(context, analysis)
     phases.append(_phase("UNDERSTAND", "done", {"primaryIntent": analysis["primaryIntent"]}))
+    phases.append(
+        _phase(
+            "SELECT_SKILLS",
+            "done",
+            {
+                "selectedSkills": selected_skill_names(selected_skills),
+                "availableSkills": get_available_skill_names(),
+            },
+        )
+    )
     phases.append(
         _phase(
             "RETRIEVE_CONTEXT",
@@ -28,6 +41,7 @@ def orchestrate_chat(payload: dict):
                 "messages": len(context.get("recentMessages") or []),
                 "tasks": len(context.get("relevantTasks") or []),
                 "documents": len(context.get("relevantDocuments") or []),
+                "memories": len(context.get("persistentMemory") or []),
             },
         )
     )
@@ -42,16 +56,20 @@ def orchestrate_chat(payload: dict):
             "clarificationQuestion": "Bạn muốn chỉnh lịch/task nào?",
             "conversationId": context.get("conversationId"),
             "orchestrationTrace": {"startedAt": started_at, "phases": phases},
-            "metadata": _metadata(analysis),
+            "metadata": _metadata(analysis, selected_skills),
+            "selectedSkills": selected_skills,
         }
 
-    if analysis["primaryIntent"] != "CREATE_STUDY_PLAN" or "ielts" not in context["normalizedMessage"]:
+    if analysis["primaryIntent"] not in ["CREATE_STUDY_PLAN", "CREATE_STUDY_WORK_PLAN"]:
         return None
+
+    is_ielts_plan = analysis["primaryIntent"] == "CREATE_STUDY_PLAN" and "ielts" in context["normalizedMessage"]
+    plan_builder = build_ielts_plan if is_ielts_plan else build_study_work_plan
 
     registry = ToolRegistry()
     registry.register("get_calendar_events", _draft_calendar_context)
     registry.register("find_free_time", _find_free_time)
-    registry.register("generate_study_plan", lambda args: {"success": True, "plan": build_ielts_plan(context)})
+    registry.register("generate_study_plan", lambda args: {"success": True, "plan": plan_builder(context)})
     registry.register("validate_study_plan", _validate_from_plan)
     registry.register("create_calendar_events", _create_draft_events)
     registry.register("verify_created_events", _verify_draft_events)
@@ -85,7 +103,11 @@ def orchestrate_chat(payload: dict):
 
     structured_actions = _build_actions(plan, analysis, context)
     action_sequence_validation = validate_action_sequence(structured_actions)
-    answer = build_ielts_response(plan, validation, execution_result)
+    answer = (
+        build_ielts_response(plan, validation, execution_result)
+        if is_ielts_plan
+        else build_planner_response(plan, validation, execution_result)
+    )
     feasibility = plan.get("feasibility") or {}
 
     return {
@@ -133,18 +155,20 @@ def orchestrate_chat(payload: dict):
             "referenceResolution": references,
             "feasibility": feasibility,
             "actionValidation": action_sequence_validation,
+            "selectedSkills": selected_skill_names(selected_skills),
         },
         "conversationState": {
             "conversationId": context.get("conversationId"),
             "userId": context.get("userId"),
-            "activeGoal": "Lập lịch ôn IELTS",
-            "currentTopic": "IELTS study plan",
+            "activeGoal": plan.get("goal") or ("Lập lịch ôn IELTS" if is_ielts_plan else "Lập kế hoạch"),
+            "currentTopic": "IELTS study plan" if is_ielts_plan else "Study/work plan",
             "pendingActions": structured_actions,
-            "recentEntities": [{"type": "topic", "value": "IELTS"}],
+            "recentEntities": [{"type": "topic", "value": plan.get("goal") or ("IELTS" if is_ielts_plan else "planning")}],
             "lastCreatedEvents": [],
             "updatedAt": datetime.utcnow().isoformat() + "Z",
         },
-        "metadata": _metadata(analysis),
+        "metadata": _metadata(analysis, selected_skills),
+        "selectedSkills": selected_skills,
         "conversationId": context.get("conversationId"),
     }
 
@@ -198,6 +222,11 @@ def _verify_draft_events(args: dict) -> dict:
 
 def _build_actions(plan: dict, analysis: dict, context: dict) -> list[dict]:
     events = plan.get("events") or []
+    planner_action_type = (
+        "CREATE_STUDY_PLAN"
+        if analysis.get("primaryIntent") == "CREATE_STUDY_PLAN"
+        else "CREATE_WORK_PLAN"
+    )
     action_context = {
         "conversationId": context.get("conversationId"),
         "userId": context.get("userId"),
@@ -225,13 +254,16 @@ def _build_actions(plan: dict, analysis: dict, context: dict) -> list[dict]:
         ),
         build_action(
             action_id="action_3",
-            action_type="CREATE_STUDY_PLAN",
+            action_type=planner_action_type,
             depends_on=["action_2"],
             status="completed",
             execution_mode="deterministic_planner",
             payload={
                 "weekStart": plan.get("weekStart"),
                 "timezone": plan.get("timezone"),
+                "domain": plan.get("domain"),
+                "planningMode": plan.get("planningMode"),
+                "goal": plan.get("goal"),
                 "feasibility": plan.get("feasibility") or {},
             },
             context=action_context,
@@ -286,10 +318,12 @@ def _phase(name: str, status: str, detail: dict | None = None) -> dict:
     return {"name": name, "status": status, "detail": detail or {}}
 
 
-def _metadata(analysis: dict) -> dict:
+def _metadata(analysis: dict, selected_skills: list[dict] | None = None) -> dict:
     return {
         "provider": "orchestrator",
         "model": "tamcam-ai-orchestrator-v1",
         "orchestrator": "tamcam-ai-orchestrator",
         "intentConfidence": analysis.get("confidence"),
+        "availableSkills": get_available_skill_names(),
+        "selectedSkills": selected_skill_names(selected_skills),
     }

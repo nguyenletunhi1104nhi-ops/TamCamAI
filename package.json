@@ -7,16 +7,32 @@
     "dev": "vite",
     "build": "vite build",
     "eval:ai-chat": "node scripts/ai-chat-eval.mjs",
+    "test:ai-actions": "node scripts/ai-action-runtime-test.mjs",
+    "test:ai-server-actions": "node scripts/ai-action-server-runtime-test.mjs",
+    "test:ai-action-review": "node scripts/ai-action-review-ux-test.mjs",
+    "test:calendar-agent": "node scripts/internal-calendar-agent-test.mjs",
+    "test:ai-calendar-actions": "node scripts/ai-calendar-server-runtime-test.mjs",
+    "test:memory-service": "node scripts/memory-context-test.mjs",
+    "test:context-builder": "node scripts/memory-context-test.mjs",
+    "test:document-rag": "node scripts/document-rag-test.mjs",
+    "test:semantic-rag": "node scripts/semantic-rag-eval.mjs",
+    "test:semantic-rag:production": "node scripts/semantic-rag-production-check.mjs",
+    "test:chat-refactor": "node scripts/chat-refactor-smoke-test.mjs",
+    "test:api-reliability": "node scripts/api-reliability-test.mjs",
     "health": "node scripts/health-check.mjs",
     "health:ai": "node scripts/health-check.mjs --probe-ai",
     "health:gemini": "node scripts/health-check.mjs --probe-gemini",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:task-onboarding": "node --experimental-vm-modules scripts/task-onboarding-test.mjs",
+    "test:integration:real": "node scripts/real-service-integration.mjs",
+    "test:integration:local": "node scripts/run-real-service-integration-local.mjs"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.2",
     "axios": "^1.18.1",
     "firebase": "^12.15.0",
+    "firebase-admin": "^14.2.0",
     "lucide-react": "^1.23.0",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
@@ -34,6 +50,8 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-react-refresh": "^0.5.3",
     "globals": "^17.7.0",
+    "playwright-core": "^1.65.2",
+    "react-test-renderer": "^19.2.7",
     "vite": "^8.1.1"
   }
 }

@@ -1,16 +1,7 @@
 ﻿import { useEffect, useRef, useState } from "react";
 import {
-  AlertTriangle,
-  Bot,
   CalendarDays,
-  Plus,
   Repeat,
-  Send,
-  ThumbsDown,
-  ThumbsUp,
-  Trash2,
-  Upload,
-  User,
 } from "lucide-react";
 import {
   addDoc,
@@ -26,6 +17,7 @@ import {
 } from "firebase/firestore";
 
 import { auth, db } from "../../firebase/firebase";
+import { useUserTasks } from "../../hooks/useUserTasks";
 import {
   addMinutesToTime as addScheduleMinutesToTime,
   detectNewTaskConflicts,
@@ -36,7 +28,6 @@ import {
 } from "../../utils/scheduleUtils";
 import {
   formatTaskSchedule as formatTaskDraftSchedule,
-  getTaskDraftChecklist,
   getTaskDraftHealth,
 } from "../../utils/taskDraftUtils";
 import {
@@ -60,8 +51,50 @@ import {
   updateQValue,
 } from "../../utils/qLearningPolicy";
 import { sendChatMessage } from "../../services/chatApi";
+import { API_TIMEOUTS, apiRequest } from "../../services/apiClient";
+import {
+  reindexDocumentForRag,
+  searchDocumentsForQuestion,
+} from "../../services/documentRagApi";
+import {
+  buildServerContext,
+  extractMemoryFromMessage,
+} from "../../services/memoryApi";
+import {
+  createAiTaskWithVerification,
+  createAiCalendarEventWithVerification,
+  deleteAiCalendarEventWithVerification,
+  deleteAiTaskWithVerification,
+  updateAiCalendarEventWithVerification,
+  updateAiTaskWithVerification,
+} from "../../services/aiActionExecutor";
+import {
+  AI_ACTION_STATES,
+  createDraftActionReview,
+  getExecutingText,
+  getServerResultMessage,
+  normalizeServerActionStatus,
+} from "../../services/aiActionReviewState";
 import { createFriendlyChatErrorMessage, getApiErrorKind as getChatApiErrorKind } from "../../utils/chatErrorMessage";
 import { normalizeChatResponse } from "../../utils/normalizeChatResponse";
+import {
+  checkCalendarConflict,
+  findFreeTime,
+  getExplicitIsoDate,
+  normalizeCalendarEventDraft,
+  toIsoDate as toCalendarIsoDate,
+} from "../../utils/internalCalendarUtils";
+import {
+  AiStatusBanner,
+  ChatComposer,
+  ChatHeader,
+  ChatQuickActions,
+  ConversationTabs,
+} from "./components/ChatChrome";
+import { ChatMessages } from "./components/ChatMessages";
+import { CalendarReviewModal } from "./components/CalendarReviewModal";
+import { CreatedTaskPreview } from "./components/CreatedTaskPreview";
+import { MutationReviewModal } from "./components/MutationReviewModal";
 
 function Chat() {
   const LOCAL_CHAT_STORAGE_KEY = "tamcam-chat-conversations";
@@ -76,17 +109,18 @@ function Chat() {
     defaultReminder: "Trước 30 phút",
     defaultTaskDuration: "90",
     compactTaskTitle: true,
-    showConfidence: true,
+    showConfidence: false,
   };
   const defaultMessages = [
     {
       id: 1,
       role: "assistant",
       content:
-        "Xin chào! Tôi là TamCam AI. Tôi có thể giúp bạn kiểm tra công việc, deadline và tiến độ hiện tại.",
+        "Chào bạn. Bạn có thể hỏi về task, lịch, hoặc upload file rồi hỏi mình sau.",
     },
   ];
-  const [tasks, setTasks] = useState([]);
+  const { tasks, setTasks, loading: loadingTasks, error: tasksError, retry: retryTasks } = useUserTasks();
+  const [calendarEvents, setCalendarEvents] = useState([]);
   const [documents, setDocuments] = useState([]);
   const [conversations, setConversations] = useState([]);
   const [activeConversationId, setActiveConversationId] = useState("");
@@ -99,13 +133,16 @@ function Chat() {
   const [reviewTaskInstruction, setReviewTaskInstruction] = useState("");
   const [rewritingTaskDraft, setRewritingTaskDraft] = useState(false);
   const [reviewTaskHistory, setReviewTaskHistory] = useState([]);
+  const [reviewActionState, setReviewActionState] = useState(AI_ACTION_STATES.DRAFT);
+  const [reviewActionResult, setReviewActionResult] = useState(null);
+  const [pendingMutationReview, setPendingMutationReview] = useState(null);
+  const [pendingCalendarReview, setPendingCalendarReview] = useState(null);
   const [createdTaskPreview, setCreatedTaskPreview] = useState(null);
   const [appSettings, setAppSettings] = useState(DEFAULT_CHAT_SETTINGS);
   const [aiCloudStatus, setAiCloudStatus] = useState(null);
   const [feedbackByMessageId, setFeedbackByMessageId] = useState({});
   const [qTable, setQTable] = useState(() => loadQTable());
 
-  const [loadingTasks, setLoadingTasks] = useState(true);
   const messagesEndRef = useRef(null);
   const chatFileInputRef = useRef(null);
   const pendingScheduleTaskRef = useRef(null);
@@ -209,15 +246,15 @@ function Chat() {
 
     if (apiError === "permission-denied") {
       return [
-        "Tôi đã nhận file, nhưng Gemini hiện bị lỗi quyền truy cập API.",
+        "Tôi đã nhận file, nhưng AI provider hiện bị lỗi quyền truy cập API.",
         "Cụ thể là key/project đang bị từ chối quyền dùng model, nên phần phân tích thông minh chưa chạy được.",
-        "Bạn đổi Gemini API key hoặc project có quyền dùng model rồi restart FastAPI, sau đó upload lại file nhé.",
+        "Bạn kiểm tra API key hoặc project có quyền dùng model rồi restart FastAPI, sau đó upload lại file nhé.",
       ].join("\n");
     }
 
     if (apiError === "quota-or-rate-limit") {
       return [
-        "Tôi đã nhận file, nhưng Gemini đang hết quota hoặc bị giới hạn tốc độ.",
+        "Tôi đã nhận file, nhưng AI provider đang hết quota hoặc bị giới hạn tốc độ.",
         "Bạn có thể thử lại sau, đổi key/project khác, hoặc tiếp tục dùng chế độ phân tích local tạm thời.",
       ].join("\n");
     }
@@ -303,7 +340,7 @@ function Chat() {
       return [
         "Mình hiểu yêu cầu của bạn, nhưng hiện AI provider đang bị lỗi quyền truy cập API.",
         "Health check đang báo `permission-denied / 403`, nên mình chưa thể trả lời bằng cloud AI cho câu này.",
-        "Việc cần làm: kiểm tra Groq API key/project, restart FastAPI, rồi chạy lại `npm run health:ai`.",
+        "Việc cần làm: kiểm tra API key/project, restart FastAPI, rồi chạy lại `npm run health:ai`.",
       ].join("\n");
     }
 
@@ -653,24 +690,22 @@ function Chat() {
     async function fetchTasks() {
       if (!auth.currentUser) {
         setDocuments(getLocalDocuments());
-        setLoadingTasks(false);
         return;
       }
 
       try {
-        const taskQuery = query(
-          collection(db, "tasks"),
+        const calendarEventQuery = query(
+          collection(db, "calendarEvents"),
           where("userId", "==", auth.currentUser.uid)
         );
 
-        const snapshot = await getDocs(taskQuery);
-
-        const taskData = snapshot.docs.map((taskDoc) => ({
-          id: taskDoc.id,
-          ...taskDoc.data(),
+        const calendarEventSnapshot = await getDocs(calendarEventQuery);
+        const calendarEventData = calendarEventSnapshot.docs.map((eventDoc) => ({
+          id: eventDoc.id,
+          ...eventDoc.data(),
         }));
 
-        setTasks(taskData);
+        setCalendarEvents(calendarEventData);
 
         try {
           const userSnapshot = await getDoc(doc(db, "users", auth.currentUser.uid));
@@ -718,8 +753,6 @@ function Chat() {
       } catch (error) {
         console.error("Get chat tasks error:", error);
         setDocuments(getLocalDocuments());
-      } finally {
-        setLoadingTasks(false);
       }
     }
 
@@ -831,13 +864,16 @@ function Chat() {
 
     async function checkAiCloudStatus() {
       try {
-        const response = await fetch(`${AI_SERVICE_BASE_URL}/health?probe=ai`, {
+        const authToken = await auth.currentUser?.getIdToken();
+        const { data, status } = await apiRequest(`${AI_SERVICE_BASE_URL}/health?probe=ai`, {
+          headers: authToken ? { Authorization: `Bearer ${authToken}` } : {},
           cache: "no-store",
+          timeoutMs: API_TIMEOUTS.FAST,
+          source: "chat-ai-health",
         });
-        const data = await response.json().catch(() => ({}));
         const ai = data?.ai || data?.gemini || {};
         const nextStatus = {
-          ok: response.ok && ai.ok === true,
+          ok: status >= 200 && status < 300 && ai.ok === true,
           provider: ai.provider || data?.provider || "unknown",
           model: ai.model || "unknown",
           probe: ai.probe || "unknown",
@@ -855,7 +891,7 @@ function Chat() {
           ok: false,
           model: "unknown",
           probe: "failed",
-          errorKind: "network",
+          errorKind: error?.errorKind || "network",
           message: error.message,
         };
 
@@ -1155,6 +1191,8 @@ function Chat() {
   };
 
   const parseDateFromMessage = (userMessage) => {
+    const explicitIso = getExplicitIsoDate(userMessage);
+    if (explicitIso !== null) return explicitIso;
     const text = normalizeIntentText(userMessage);
     const today = new Date();
 
@@ -1254,7 +1292,6 @@ function Chat() {
 
   const parseReminderFromMessage = (userMessage) => {
     const text = normalizeIntentText(userMessage);
-    const originalText = userMessage.toLowerCase();
 
     if (
       text.includes("dat thong bao") ||
@@ -1511,12 +1548,25 @@ function Chat() {
 
     if (canSyncToFirebase) {
       try {
-        await updateDoc(
-          doc(db, "tasks", task.id),
-          updatedFields
-        );
+        const execution = await updateAiTaskWithVerification({
+          user: auth.currentUser,
+          taskId: task.id,
+          updatedFields,
+          actionType: "UPDATE_TASK_SCHEDULE",
+          actionSource: "TamCam AI schedule editor",
+          requestedBy: "chat-local-action",
+          confirmed: true,
+        });
+
+        if (!execution.ok) {
+          throw new Error(execution.error || "Không thể xác minh cập nhật task.");
+        }
       } catch (error) {
         console.warn("Could not sync task update to Firebase:", error);
+        return {
+          ok: false,
+          error: error?.message || "Không thể cập nhật task.",
+        };
       }
     }
 
@@ -1530,6 +1580,10 @@ function Chat() {
         : currentTask
       )
     );
+
+    return {
+      ok: true,
+    };
   };
 
   const extractTaskTitleFromMessage = (userMessage) => {
@@ -1767,7 +1821,11 @@ function Chat() {
       updatedFields.recurrence = recurrence;
     }
 
-    await saveTaskUpdates(currentTask, updatedFields);
+    const updateResult = await saveTaskUpdates(currentTask, updatedFields);
+
+    if (updateResult?.ok === false) {
+      return `Tôi chưa chỉnh được lịch cho "${currentTask.title}". ${updateResult.error || "Vui lòng kiểm tra quyền Firestore hoặc thử lại."}`;
+    }
 
     const updatedTask = {
       ...currentTask,
@@ -1852,35 +1910,6 @@ function Chat() {
       updatedAt: new Date().toISOString(),
     };
 
-    let taskDocumentId = `local-${Date.now()}`;
-    let savedToFirebase = true;
-
-    try {
-      const taskDocument = await addDoc(
-        collection(db, "tasks"),
-        newTask
-      );
-      taskDocumentId = taskDocument.id;
-    } catch (error) {
-      console.warn("Could not save chat task to Firebase:", error);
-      savedToFirebase = false;
-    }
-
-    const savedTask = {
-      ...newTask,
-      id: taskDocumentId,
-      source: savedToFirebase ? newTask.source : "Local Chat (temporary)",
-    };
-
-    setTasks((currentTasks) => [
-      ...currentTasks,
-      savedTask,
-    ]);
-
-    pendingScheduleTaskRef.current = hasSuggestedSchedule
-      ? savedTask
-      : null;
-
     const dateText = ` ngày ${formatDate(finalDate)}`;
     const timeText = ` lúc ${finalTime}`;
     const recurrenceText =
@@ -1896,11 +1925,190 @@ function Chat() {
     const suggestionText = hasSuggestedSchedule
       ? ` Đây là lịch tôi gợi ý vì bạn chưa nói đủ ngày/giờ/reminder. Bạn muốn giữ lịch này hay chỉnh lại?`
       : "";
-    const persistenceText = savedToFirebase
-      ? ""
-      : " Hiện Firebase chưa cho lưu, nên tôi đã thêm tạm vào phiên hiện tại.";
 
-    return `Tôi đã tạo task "${title}"${dateText}${timeText}${recurrenceText} và thêm vào danh sách của bạn.${suggestionText}${persistenceText}`;
+    pendingScheduleTaskRef.current = hasSuggestedSchedule ? newTask : null;
+
+    return {
+      content: `Tôi đã chuẩn bị task nháp "${title}"${dateText}${timeText}${recurrenceText}.${suggestionText} Bạn bấm "Xem/sửa rồi tạo" để kiểm tra trước khi lưu vào Task List/Calendar.`,
+      suggestedTasks: [newTask],
+    };
+  };
+
+  const resolveCalendarDate = (userMessage) => {
+    const explicitIso = getExplicitIsoDate(userMessage);
+    if (explicitIso !== null) return explicitIso;
+    const text = normalizeIntentText(userMessage);
+    const today = new Date();
+
+    if (text.includes("ngay mai") || text.includes("mai")) {
+      return toCalendarIsoDate(addDays(today, 1));
+    }
+
+    if (text.includes("hom nay") || text.includes("toi nay")) {
+      return toCalendarIsoDate(today);
+    }
+
+    const explicitDate = parseDateFromMessage(userMessage);
+    if (explicitDate) return explicitDate;
+
+    return "";
+  };
+
+  const buildCalendarContextEvents = () => {
+    const taskEvents = tasks
+      .filter((task) => task.startDate && task.startTime)
+      .map((task) => ({
+        id: `task-${task.id}`,
+        taskId: task.id,
+        title: task.title || "Task",
+        description: task.description || "",
+        startDate: task.startDate,
+        endDate: task.startDate,
+        startTime: task.startTime,
+        endTime: task.endTime || addMinutesToTime(task.startTime, 60),
+        sourceType: "task",
+      }));
+
+    return [...calendarEvents, ...taskEvents];
+  };
+
+  const getCalendarDurationMinutes = (userMessage) => {
+    const text = normalizeIntentText(userMessage);
+    const hourMatch = text.match(/(\d+(?:[.,]\d+)?)\s*(tieng|gio)/);
+    const minuteMatch = text.match(/(\d+)\s*phut/);
+
+    if (hourMatch) {
+      return Math.max(15, Math.round(Number(hourMatch[1].replace(",", ".")) * 60));
+    }
+
+    if (minuteMatch) {
+      return Math.max(15, Number(minuteMatch[1]));
+    }
+
+    return 60;
+  };
+
+  const extractCalendarTitle = (userMessage) => {
+    const text = String(userMessage || "").trim();
+    const normalized = normalizeIntentText(text);
+    const studyMatch = text.match(/(?:học|hoc|ôn|on|làm|lam)\s+(.+?)(?:\s+\d+(?:[.,]\d+)?\s*(?:tiếng|tieng|giờ|gio|phút|phut)|$)/i);
+
+    if (studyMatch?.[1]) {
+      const topic = studyMatch[1]
+        .replace(/\b(ngày mai|hom nay|hôm nay|toi nay|tối nay)\b/gi, "")
+        .trim();
+
+      return topic ? `Học ${topic}` : "Lịch học";
+    }
+
+    if (normalized.includes("cham cong")) return "Chấm công";
+    if (normalized.includes("hop")) return "Họp";
+
+    return "Lịch mới";
+  };
+
+  const createCalendarDraftFromMessage = (userMessage) => {
+    const date = resolveCalendarDate(userMessage);
+    const time = parseTimeFromMessage(userMessage);
+
+    if (!date || !time) return null;
+
+    const durationMinutes = getCalendarDurationMinutes(userMessage);
+    const draft = normalizeCalendarEventDraft({
+      title: extractCalendarTitle(userMessage),
+      description: userMessage,
+      startDate: date,
+      startTime: time,
+      endTime: addMinutesToTime(time, durationMinutes),
+      durationMinutes,
+      category: "Calendar",
+      priority: "Trung bình",
+      source: "ai",
+    }, auth.currentUser?.uid || "");
+    const conflict = checkCalendarConflict(draft, buildCalendarContextEvents());
+
+    return {
+      ...draft,
+      conflicts: conflict.conflicts,
+      hasConflict: conflict.hasConflict,
+    };
+  };
+
+  const createCalendarAgentReply = (userMessage) => {
+    const text = normalizeIntentText(userMessage);
+    const wantsFreeTime =
+      text.includes("ranh") ||
+      text.includes("trong lich") ||
+      text.includes("co lich gi");
+
+    if (wantsFreeTime) {
+      const date = resolveCalendarDate(userMessage) || toCalendarIsoDate(new Date());
+      const dayEvents = buildCalendarContextEvents().filter(
+        (event) => event.startDate === date
+      );
+
+      if (text.includes("ranh")) {
+        const free = findFreeTime({
+          events: dayEvents,
+          dates: [date],
+          durationMinutes: getCalendarDurationMinutes(userMessage),
+          limit: 3,
+        });
+        const freeLines = free.slots.length
+          ? free.slots.map((slot) => `- ${slot.startTime} - ${slot.endTime}`).join("\n")
+          : "- Chưa thấy khung trống đủ dài trong khoảng giờ mặc định.";
+
+        return {
+          content: `Ngày ${formatDate(date)}, các khung giờ còn trống phù hợp là:\n${freeLines}`,
+        };
+      }
+
+      if (dayEvents.length === 0) {
+        return {
+          content: `Ngày ${formatDate(date)} hiện chưa có lịch nào trong Calendar nội bộ.`,
+        };
+      }
+
+      return {
+        content: [
+          `Ngày ${formatDate(date)} bạn có ${dayEvents.length} lịch:`,
+          ...dayEvents.map(
+            (event, index) =>
+              `${index + 1}. ${event.title} - ${event.startTime} đến ${event.endTime}`
+          ),
+        ].join("\n"),
+      };
+    }
+
+    const wantsCalendarDraft =
+      text.includes("tao lich") ||
+      text.includes("them lich") ||
+      text.includes("sap lich") ||
+      text.includes("dat lich") ||
+      text.includes("lich hoc") ||
+      (text.includes("hoc") && Boolean(parseTimeFromMessage(userMessage)));
+
+    if (!wantsCalendarDraft) return null;
+
+    const draft = createCalendarDraftFromMessage(userMessage);
+
+    if (!draft) {
+      return {
+        content:
+          "Mình hiểu bạn muốn tạo lịch, nhưng còn thiếu ngày hoặc giờ rõ ràng. Bạn nói giúp mình theo dạng: “ngày mai 8h học IELTS 2 tiếng” nhé.",
+      };
+    }
+
+    const conflictText = draft.hasConflict
+      ? `\n\nLưu ý: lịch này đang trùng với "${draft.conflicts[0]?.title || "một lịch khác"}". Bạn vẫn có thể xem lại hoặc đổi giờ trước khi tạo.`
+      : "";
+
+    return {
+      content: `Tấm Cám đã chuẩn bị lịch nháp "${draft.title}" ngày ${formatDate(
+        draft.startDate
+      )}, ${draft.startTime} - ${draft.endTime}.${conflictText}`,
+      calendarDrafts: [draft],
+    };
   };
 
   const getLatestDocument = () => {
@@ -3088,7 +3296,7 @@ function Chat() {
 
   const createBirthdayReminderTasks = (documentText) => {
     return extractBirthdayRows(documentText)
-      .map((person, index) => ({
+      .map((person) => ({
         title: `Nhắc sinh nhật ${person.name}`,
         description: [
           `Sinh nhật: ${person.birthdayText}.`,
@@ -4177,6 +4385,8 @@ function Chat() {
     ].join("\n");
   };
 
+  // Kept for the dedicated upload-analysis flow; chat upload now waits for the user's next command.
+  // eslint-disable-next-line no-unused-vars
   const createDocumentWorkflowReply = (analysisData) => {
     const analyzedTasks = Array.isArray(analysisData.tasks)
       ? analysisData.tasks
@@ -4835,11 +5045,15 @@ function Chat() {
         return "Bạn muốn tôi nhắc trước bao lâu? Ví dụ: trước 10 phút, trước 1 giờ hoặc trước 1 ngày.";
       }
 
-      await saveTaskUpdates(task, {
+      const updateResult = await saveTaskUpdates(task, {
         reminder,
       });
 
-      return `Tôi đã đổi nhắc nhở của "${task.title}" thành ${reminder}.`;
+      if (updateResult?.ok === false) {
+        return `Tôi chưa đổi được nhắc nhở của "${task.title}". ${updateResult.error || "Vui lòng kiểm tra quyền Firestore hoặc thử lại."}`;
+      }
+
+      return `Tôi đã đổi và xác minh nhắc nhở của "${task.title}" thành ${reminder}.`;
     }
 
     if (
@@ -4872,12 +5086,16 @@ function Chat() {
         updatedFields.startTime = time;
       }
 
-      await saveTaskUpdates(task, updatedFields);
+      const updateResult = await saveTaskUpdates(task, updatedFields);
 
       const dateText = date ? ` ngày ${formatDate(date)}` : "";
       const timeText = time ? ` lúc ${time}` : "";
 
-      return `Tôi đã cập nhật "${task.title}"${dateText}${timeText}.`;
+      if (updateResult?.ok === false) {
+        return `Tôi chưa cập nhật được "${task.title}". ${updateResult.error || "Vui lòng kiểm tra quyền Firestore hoặc thử lại."}`;
+      }
+
+      return `Tôi đã cập nhật và xác minh "${task.title}"${dateText}${timeText}.`;
     }
 
     return "";
@@ -4908,7 +5126,7 @@ function Chat() {
 
     return [
       "AI service hiện chưa phản hồi nên mình không dùng câu trả lời mẫu local cho câu hỏi mở này.",
-      "Bạn thử gửi lại sau khi FastAPI/Gemini chạy ổn, hoặc hỏi về task, lịch, deadline, file đã upload để mình xử lý bằng dữ liệu trong app.",
+      "Bạn thử gửi lại sau khi AI service chạy ổn, hoặc hỏi về task, lịch, deadline, file đã upload để mình xử lý bằng dữ liệu trong app.",
     ].join("\n");
   };
 
@@ -5210,40 +5428,26 @@ function Chat() {
       conversationId = await createConversation(defaultMessages);
     }
 
-    appendMessages(
-      [
-        {
-          role: "user",
-          content: `Tôi upload file "${file.name}", hãy phân tích và đề xuất workflow cho tôi.`,
-        },
-      ],
-      conversationId
-    );
-
     try {
       setUploadingChatFile(true);
 
       const formData = new FormData();
       formData.append("file", file);
+      const authToken = auth.currentUser
+        ? await auth.currentUser.getIdToken()
+        : "";
 
-      const response = await fetch(`${API_BASE_URL}/api/analyze-document`, {
+      const { data } = await apiRequest(`${API_BASE_URL}/api/analyze-document?mode=extract`, {
         method: "POST",
+        headers: authToken
+          ? {
+              Authorization: `Bearer ${authToken}`,
+            }
+          : undefined,
         body: formData,
+        timeoutMs: API_TIMEOUTS.DOCUMENT,
+        source: "chat-document-upload",
       });
-      const data = await response.json().catch(() => ({}));
-
-      if (!response.ok || data.success !== true) {
-        const uploadError = new Error(
-          data.message ||
-            data.documentPurpose ||
-            data.error ||
-            "Không thể phân tích file."
-        );
-        uploadError.errorKind = data.errorKind || data.aiErrorKind || "";
-        uploadError.status = response.status;
-        uploadError.details = data.details || data.documentPurpose || "";
-        throw uploadError;
-      }
 
       const documentText =
         data.documentText || data.text || data.textPreview || "";
@@ -5253,8 +5457,17 @@ function Chat() {
         fileSize: data.file?.size || file.size,
         fileType: data.file?.type || file.type,
         documentType: data.documentType || "",
+        legacyDocumentType: data.legacyDocumentType || "",
         documentPurpose: data.documentPurpose || "",
         isActionable: data.isActionable !== false,
+        processingStatus: data.processingStatus || "",
+        processingVersion: data.processingVersion || "",
+        sourceHash: data.sourceHash || data.documentMetadata?.sourceHash || "",
+        documentClassification: data.documentClassification || null,
+        documentMetadata: data.documentMetadata || null,
+        taskCandidates: Array.isArray(data.taskCandidates)
+          ? data.taskCandidates
+          : [],
         documentSummaryText: data.documentSummaryText || "",
         analysisSource: data.analysisSource || "Chat Upload",
         text: documentText,
@@ -5296,8 +5509,15 @@ function Chat() {
           fileSize: uploadedDocument.fileSize,
           fileType: uploadedDocument.fileType,
           documentType: uploadedDocument.documentType,
+          legacyDocumentType: uploadedDocument.legacyDocumentType,
           documentPurpose: uploadedDocument.documentPurpose,
           isActionable: uploadedDocument.isActionable,
+          processingStatus: uploadedDocument.processingStatus,
+          processingVersion: uploadedDocument.processingVersion,
+          sourceHash: uploadedDocument.sourceHash,
+          documentClassification: uploadedDocument.documentClassification,
+          documentMetadata: uploadedDocument.documentMetadata,
+          taskCandidates: uploadedDocument.taskCandidates,
           documentSummaryText: uploadedDocument.documentSummaryText,
           analysisSource: uploadedDocument.analysisSource,
           text: documentText,
@@ -5321,6 +5541,13 @@ function Chat() {
           });
 
           uploadedDocument.id = documentRef.id;
+
+          reindexDocumentForRag({
+            documentId: documentRef.id,
+            authToken: await auth.currentUser.getIdToken(),
+          }).catch((error) => {
+            console.warn("Document semantic reindex unavailable:", error);
+          });
         } catch (error) {
           console.error("Save uploaded chat document error:", error);
         }
@@ -5348,6 +5575,12 @@ function Chat() {
                   "",
                 documentSummary: uploadedDocument.documentSummary,
                 isActionable: uploadedDocument.isActionable,
+                processingStatus: uploadedDocument.processingStatus,
+                processingVersion: uploadedDocument.processingVersion,
+                sourceHash: uploadedDocument.sourceHash,
+                documentClassification: uploadedDocument.documentClassification,
+                documentMetadata: uploadedDocument.documentMetadata,
+                taskCandidates: uploadedDocument.taskCandidates,
                 documentSummaryText: uploadedDocument.documentSummaryText,
                 documentSections: uploadedDocument.documentSections,
                 documentChunks: uploadedDocument.documentChunks,
@@ -5374,8 +5607,12 @@ function Chat() {
         [
           {
             role: "assistant",
-            content: createDocumentWorkflowReply(data),
-            suggestedTasks: createDocumentSuggestedTasks(uploadedDocument),
+            content: [
+              `Đã nhận file "${uploadedDocument.fileName}".`,
+              "Mình sẽ chưa phân tích hay tạo workflow tự động.",
+              "Bạn hỏi tiếp điều bạn cần, ví dụ: “file này nói gì?”, “tóm tắt ý chính”, hoặc “tạo checklist từ file này”.",
+            ].join("\n"),
+            suggestedTasks: [],
           },
         ],
         conversationId
@@ -5433,18 +5670,70 @@ function Chat() {
       .slice(0, 6);
   };
 
+  const buildServerDocumentRagContext = async (pendingUserMessage, authToken) => {
+    if (!authToken || documents.length === 0) {
+      return {
+        items: [],
+        status: {
+          retrievalMode: "unavailable",
+          reason: "no-auth-or-documents",
+        },
+      };
+    }
+
+    try {
+      const documentIds = documents
+        .map((document) => document.id)
+        .filter((id) => id && !String(id).startsWith("local-doc-"))
+        .slice(0, 8);
+      const result = await searchDocumentsForQuestion({
+        query: pendingUserMessage,
+        documentIds,
+        topK: 6,
+        authToken,
+      });
+
+      return {
+        items: (result.chunks || []).map((chunk, index) => ({
+          fileName: chunk.fileName || "Tài liệu",
+          documentType: chunk.documentType || "",
+          text: chunk.text || "",
+          heading: chunk.heading || "",
+          source: chunk.id || "",
+          citationId: result.citations?.[index]?.citationId || `S${index + 1}`,
+          page: chunk.page || null,
+          lineStart: chunk.lineStart || null,
+          score: chunk.score || 0,
+          intent: classifyDocumentQuestionIntent(pendingUserMessage),
+          retrievalSource: "server-rag",
+          retrievalMode: result.retrieval?.retrievalMode || "unknown",
+        })),
+        status: {
+          retrievalMode: result.retrieval?.retrievalMode || "unknown",
+          evidenceSufficient: Boolean(result.retrieval?.evidenceSufficient),
+          semanticAvailable: Boolean(result.retrieval?.semanticAvailable),
+          failure: result.retrieval?.failure || "",
+          topK: result.retrieval?.topK || 0,
+        },
+      };
+    } catch (error) {
+      console.warn("Document RAG context unavailable:", error);
+      return {
+        items: [],
+        status: {
+          retrievalMode: "unavailable",
+          reason: error?.errorKind || error?.message || "document-rag-unavailable",
+        },
+      };
+    }
+  };
+
   const handleImmediateLocalAction = async (userMessage) => {
     const localIntent = classifyLocalChatIntent(userMessage);
     const permissionHelpReply = createPermissionHelpReply(userMessage);
 
     if (permissionHelpReply) {
       return permissionHelpReply;
-    }
-
-    const pendingScheduleReply = await handlePendingScheduleReply(userMessage);
-
-    if (pendingScheduleReply) {
-      return pendingScheduleReply;
     }
 
     const documentBirthdayReply = localIntent === "DOCUMENT_BIRTHDAY_REMINDERS"
@@ -5455,6 +5744,21 @@ function Chat() {
       return documentBirthdayReply;
     }
 
+    // Signed-in document questions must reach server retrieval before local fallback.
+    if (!auth.currentUser && shouldAnswerDocumentQuestion(userMessage)) {
+      const documentReply = answerDocumentQuestion(userMessage);
+
+      if (documentReply) {
+        return documentReply;
+      }
+    }
+
+    const pendingScheduleReply = await handlePendingScheduleReply(userMessage);
+
+    if (pendingScheduleReply) {
+      return pendingScheduleReply;
+    }
+
     if (localIntent === "CREATE_TASK_OR_REMINDER") {
       return createLocalTaskFromMessage(userMessage);
     }
@@ -5462,36 +5766,8 @@ function Chat() {
     return "";
   };
 
-  const getConfidenceLabel = (confidenceLevel) => {
-    const value = String(confidenceLevel || "").toUpperCase();
-
-    if (value === "HIGH") {
-      return "Cao";
-    }
-
-    if (value === "LOW") {
-      return "Thấp";
-    }
-
-    if (value === "MEDIUM") {
-      return "Trung bình";
-    }
-
-    return "";
-  };
-
-  const appendConfidenceText = (reply, confidenceLevel) => {
-    if (!appSettings.showConfidence) {
-      return reply;
-    }
-
-    const label = getConfidenceLabel(confidenceLevel);
-
-    if (!label || String(reply || "").includes("Độ tin cậy")) {
-      return reply;
-    }
-
-    return `${reply}\n\nĐộ tin cậy: ${label}`;
+  const appendConfidenceText = (reply) => {
+    return reply;
   };
 
   const isValidIsoDate = (value) => {
@@ -5796,6 +6072,7 @@ function Chat() {
       return {
         content: "",
         suggestedTasks: [],
+        calendarDrafts: [],
       };
     }
 
@@ -5809,12 +6086,20 @@ function Chat() {
               )
               .filter(Boolean)
           : [],
+        calendarDrafts: Array.isArray(result.calendarDrafts)
+          ? result.calendarDrafts
+              .map((eventDraft) =>
+                normalizeCalendarEventDraft(eventDraft, auth.currentUser?.uid || "")
+              )
+              .filter((eventDraft) => eventDraft.title)
+          : [],
       };
     }
 
     return {
       content: String(result),
       suggestedTasks: [],
+      calendarDrafts: [],
     };
   };
 
@@ -5826,6 +6111,8 @@ function Chat() {
       normalizedReply.length < 80 ||
       normalizedReply.includes("hien toi co the giup ban") ||
       normalizedReply.includes("toi da nhan cau hoi cua ban") ||
+      normalizedReply.includes("minh chua xac dinh chac") ||
+      normalizedReply.includes("dang chi lich hay task nao") ||
       normalizedReply.includes("ban hay noi cu the") ||
       normalizedReply.includes("chua tim thay cong viec nao phu hop") ||
       normalizedReply.includes("toi chua tim thay doan nao")
@@ -5871,34 +6158,39 @@ function Chat() {
     };
     const conflicts = findScheduleConflicts(newTask, existingTasks);
 
-    let taskDocumentId = `local-${Date.now()}`;
-    let savedToFirebase = false;
-
-    if (auth.currentUser) {
-      try {
-        const taskDocument = await addDoc(collection(db, "tasks"), {
-          ...newTask,
-          userId: auth.currentUser.uid,
-        });
-        taskDocumentId = taskDocument.id;
-        savedToFirebase = true;
-      } catch (error) {
-        console.warn("Could not save suggested task to Firebase:", error);
-      }
+    if (!auth.currentUser) {
+      alert("Bạn cần đăng nhập trước khi tạo task.");
+      return null;
     }
+
+    const execution = await createAiTaskWithVerification({
+      user: auth.currentUser,
+      task: newTask,
+      actionSource: "TamCam AI",
+      requestedBy: "suggested-task-review",
+      confirmed: true,
+      mutationCount: Math.max(1, reviewTaskQueue.length || 1),
+    });
 
     const savedTask = {
       ...newTask,
-      id: taskDocumentId,
-      source: savedToFirebase ? "TamCam AI" : "TamCam AI (temporary)",
-      userId: auth.currentUser?.uid || "local-user",
+      ...execution.savedTask,
+      source: execution.status === "duplicate" ? "TamCam AI (duplicate)" : "TamCam AI",
+      userId: auth.currentUser.uid,
     };
 
-    setTasks((currentTasks) => [...currentTasks, savedTask]);
+    if (execution.ok || execution.status === "execution_succeeded_audit_failed") {
+      setTasks((currentTasks) =>
+        currentTasks.some((task) => task.id === savedTask.id)
+          ? currentTasks
+          : [...currentTasks, savedTask]
+      );
+    }
 
     return {
-      savedTask,
+      savedTask: execution.savedTask ? savedTask : null,
       conflicts,
+      execution,
     };
   };
 
@@ -5929,6 +6221,8 @@ function Chat() {
     setReviewTaskQueue([]);
     setReviewTaskQueueIndex(0);
     setReviewTaskHistory([]);
+    setReviewActionState(AI_ACTION_STATES.PENDING_CONFIRMATION);
+    setReviewActionResult(null);
     setReviewingTaskDraft(preparedTask);
   };
 
@@ -5945,6 +6239,8 @@ function Chat() {
     setReviewTaskQueue(preparedTasks);
     setReviewTaskQueueIndex(0);
     setReviewTaskHistory([]);
+    setReviewActionState(AI_ACTION_STATES.PENDING_CONFIRMATION);
+    setReviewActionResult(null);
     setReviewingTaskDraft(preparedTasks[0]);
   };
 
@@ -5954,6 +6250,8 @@ function Chat() {
     setReviewTaskQueueIndex(0);
     setReviewTaskInstruction("");
     setReviewTaskHistory([]);
+    setReviewActionState(AI_ACTION_STATES.CANCELLED);
+    setReviewActionResult(null);
   };
 
   const advanceTaskDraftQueue = () => {
@@ -5971,6 +6269,8 @@ function Chat() {
 
     setReviewTaskQueueIndex(nextIndex);
     setReviewTaskHistory([]);
+    setReviewActionState(AI_ACTION_STATES.PENDING_CONFIRMATION);
+    setReviewActionResult(null);
     setReviewingTaskDraft(reviewTaskQueue[nextIndex]);
   };
 
@@ -6014,6 +6314,8 @@ function Chat() {
   };
 
   const updateReviewingTaskField = (field, value, shouldRemember = false) => {
+    markReviewEditing();
+
     if (shouldRemember && reviewingTaskDraft && reviewingTaskDraft[field] !== value) {
       rememberReviewingTaskDraft();
     }
@@ -6044,6 +6346,7 @@ function Chat() {
   };
 
   const applyReviewingTaskUpdates = (updates) => {
+    markReviewEditing();
     rememberReviewingTaskDraft();
 
     setReviewingTaskDraft((currentDraft) =>
@@ -6072,6 +6375,8 @@ function Chat() {
   };
 
   const updateReviewingTaskStep = (index, value) => {
+    markReviewEditing();
+
     if (reviewingTaskDraft?.suggestedSteps?.[index] !== value) {
       rememberReviewingTaskDraft();
     }
@@ -6112,6 +6417,7 @@ function Chat() {
   };
 
   const addReviewingTaskStep = () => {
+    markReviewEditing();
     rememberReviewingTaskDraft();
 
     setReviewingTaskDraft((currentDraft) =>
@@ -6140,6 +6446,7 @@ function Chat() {
   };
 
   const removeReviewingTaskStep = (index) => {
+    markReviewEditing();
     rememberReviewingTaskDraft();
 
     setReviewingTaskDraft((currentDraft) => {
@@ -6188,13 +6495,39 @@ function Chat() {
     });
 
     if (!result) {
-      return;
+      setReviewActionState(AI_ACTION_STATES.FAILED);
+      setReviewActionResult({
+        status: "failed",
+        error: "Không thể gửi thao tác tạo task.",
+      });
+      return false;
     }
 
-    const { savedTask, conflicts } = result;
-    setCreatedTaskPreview({
-      task: savedTask,
-      conflicts,
+    const { savedTask, conflicts, execution } = result;
+    const normalizedStatus = normalizeServerActionStatus(execution?.status);
+    const displayTask = savedTask || taskDraft;
+
+    setReviewActionState(normalizedStatus);
+    setReviewActionResult(execution);
+
+    if (
+      savedTask &&
+      [
+        AI_ACTION_STATES.COMPLETED,
+        AI_ACTION_STATES.DUPLICATE,
+        AI_ACTION_STATES.EXECUTION_SUCCEEDED_AUDIT_FAILED,
+      ].includes(normalizedStatus)
+    ) {
+      setCreatedTaskPreview({
+        task: savedTask,
+        conflicts,
+      });
+    }
+
+    const actionText = getServerResultMessage({
+      actionType: "createTask",
+      result: execution,
+      taskTitle: displayTask.title,
     });
 
     appendMessages([
@@ -6202,20 +6535,157 @@ function Chat() {
         id: Date.now(),
         role: "assistant",
         content:
-          `Mình đã tạo task "${savedTask.title}" trong Task List${savedTask.id.startsWith("local-") ? " tạm thời vì Firebase chưa lưu được" : ""}.` +
-          formatConflictWarning(conflicts, savedTask.title),
+          actionText +
+          (normalizedStatus === AI_ACTION_STATES.COMPLETED ||
+          normalizedStatus === AI_ACTION_STATES.DUPLICATE
+            ? formatConflictWarning(conflicts, displayTask.title)
+            : ""),
       },
     ]);
+
+    return [
+      AI_ACTION_STATES.COMPLETED,
+      AI_ACTION_STATES.DUPLICATE,
+      AI_ACTION_STATES.EXECUTION_SUCCEEDED_AUDIT_FAILED,
+    ].includes(normalizedStatus);
+  };
+
+  const markReviewEditing = () => {
+    if (reviewActionState !== AI_ACTION_STATES.EXECUTING) {
+      setReviewActionState(AI_ACTION_STATES.EDITING);
+    }
   };
 
   const handleConfirmReviewedTask = async () => {
-    if (!reviewingTaskDraft) {
+    if (!reviewingTaskDraft || reviewActionState === AI_ACTION_STATES.EXECUTING) {
       return;
     }
 
     const taskDraft = reviewingTaskDraft;
-    await handleCreateSuggestedTask(taskDraft);
-    advanceTaskDraftQueue();
+    setReviewActionState(AI_ACTION_STATES.EXECUTING);
+    setReviewActionResult(null);
+
+    const shouldAdvance = await handleCreateSuggestedTask(taskDraft);
+
+    if (shouldAdvance) {
+      advanceTaskDraftQueue();
+    }
+  };
+
+  const updateCalendarReviewField = (field, value) => {
+    setPendingCalendarReview((currentReview) => {
+      if (!currentReview) {
+        return currentReview;
+      }
+
+      const nextDraft = {
+        ...currentReview.draft,
+        [field]: value,
+      };
+      const normalizedDraft = normalizeCalendarEventDraft(
+        nextDraft,
+        auth.currentUser?.uid || ""
+      );
+      const conflictCheck = checkCalendarConflict(
+        normalizedDraft,
+        buildCalendarContextEvents()
+      );
+
+      return {
+        ...currentReview,
+        state:
+          currentReview.state === AI_ACTION_STATES.EXECUTING
+            ? currentReview.state
+            : AI_ACTION_STATES.EDITING,
+        draft: {
+          ...normalizedDraft,
+          conflicts: conflictCheck.conflicts,
+          hasConflict: conflictCheck.hasConflict,
+        },
+        result: null,
+        error: "",
+      };
+    });
+  };
+
+  const handleConfirmCalendarReview = async () => {
+    if (
+      !pendingCalendarReview?.draft ||
+      pendingCalendarReview.state === AI_ACTION_STATES.EXECUTING
+    ) {
+      return;
+    }
+
+    const eventDraft = normalizeCalendarEventDraft(
+      pendingCalendarReview.draft,
+      auth.currentUser?.uid || ""
+    );
+
+    setPendingCalendarReview((currentReview) => ({
+      ...currentReview,
+      draft: eventDraft,
+      state: AI_ACTION_STATES.EXECUTING,
+      result: null,
+      error: "",
+    }));
+
+    try {
+      const execution = await createAiCalendarEventWithVerification({
+        user: auth.currentUser,
+        event: eventDraft,
+        confirmed: true,
+      });
+      const normalizedStatus = normalizeServerActionStatus(execution.status);
+
+      if (
+        execution.savedEvent &&
+        [
+          AI_ACTION_STATES.COMPLETED,
+          AI_ACTION_STATES.DUPLICATE,
+          AI_ACTION_STATES.EXECUTION_SUCCEEDED_AUDIT_FAILED,
+        ].includes(normalizedStatus)
+      ) {
+        setCalendarEvents((currentEvents) => {
+          const nextEvent = execution.savedEvent;
+          const withoutCurrent = currentEvents.filter(
+            (event) => event.id !== nextEvent.id
+          );
+
+          return [nextEvent, ...withoutCurrent];
+        });
+      }
+
+      setPendingCalendarReview((currentReview) => ({
+        ...currentReview,
+        state: normalizedStatus,
+        result: execution,
+        error: execution.error || "",
+      }));
+
+      appendMessages([
+        {
+          id: execution.actionId || `calendar-${execution.resourceId || normalizedStatus}`,
+          role: "assistant",
+          content: getServerResultMessage({
+            actionType: "createCalendarEvent",
+            result: execution,
+            taskTitle: eventDraft.title,
+          }),
+        },
+      ]);
+    } catch (error) {
+      const execution = {
+        status: AI_ACTION_STATES.FAILED,
+        error: error?.message || "Không thể kết nối server để tạo lịch.",
+      };
+
+      setPendingCalendarReview((currentReview) => ({
+        ...currentReview,
+        state: AI_ACTION_STATES.FAILED,
+        result: execution,
+        error: execution.error,
+      }));
+    }
   };
 
   const applyReviewTaskInstruction = async (presetInstruction = "") => {
@@ -6228,10 +6698,12 @@ function Chat() {
     setRewritingTaskDraft(true);
 
     try {
-      const response = await fetch(`${AI_SERVICE_BASE_URL}/rewrite-task-draft`, {
+      const authToken = await auth.currentUser?.getIdToken();
+      const { data } = await apiRequest(`${AI_SERVICE_BASE_URL}/rewrite-task-draft`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
         },
         body: JSON.stringify({
           instruction,
@@ -6239,23 +6711,26 @@ function Chat() {
           documents,
           tasks,
         }),
+        timeoutMs: API_TIMEOUTS.AI,
+        source: "task-draft-rewrite",
+        retryPolicy: {
+          maxAttempts: 2,
+          baseDelayMs: 300,
+        },
       });
 
-      if (response.ok) {
-        const data = await response.json();
-        const rewrittenTask = sanitizeSuggestedTaskDraft(data.taskDraft);
+      const rewrittenTask = sanitizeSuggestedTaskDraft(data.taskDraft);
 
-        if (data.success && rewrittenTask) {
-          applyReviewingTaskUpdates({
-            ...rewrittenTask,
-            suggestedSteps:
-              rewrittenTask.suggestedSteps.length > 0
-                ? rewrittenTask.suggestedSteps
-                : reviewingTaskDraft.suggestedSteps,
-          });
-          setReviewTaskInstruction("");
-          return;
-        }
+      if (data.success && rewrittenTask) {
+        applyReviewingTaskUpdates({
+          ...rewrittenTask,
+          suggestedSteps:
+            rewrittenTask.suggestedSteps.length > 0
+              ? rewrittenTask.suggestedSteps
+              : reviewingTaskDraft.suggestedSteps,
+        });
+        setReviewTaskInstruction("");
+        return;
       }
     } catch (error) {
       console.warn("AI task draft rewrite failed, using local editor:", error);
@@ -6346,6 +6821,7 @@ function Chat() {
     setReviewTaskInstruction("");
   };
 
+  // eslint-disable-next-line no-unused-vars
   const handleCreateAllSuggestedTasks = async (taskDrafts = []) => {
     const validTaskDrafts = taskDrafts.filter((taskDraft) => taskDraft?.title);
 
@@ -6359,9 +6835,18 @@ function Chat() {
 
     for (const taskDraft of validTaskDrafts) {
       const conflicts = findScheduleConflicts(taskDraft, simulatedTasks);
-      const { savedTask } = await saveSuggestedTask(taskDraft);
+      const result = await saveSuggestedTask(taskDraft);
+
+      if (!result?.savedTask) {
+        continue;
+      }
+
+      const { savedTask, execution } = result;
       savedTasks.push(savedTask);
-      simulatedTasks = [...simulatedTasks, savedTask];
+      simulatedTasks =
+        execution?.status === "duplicate"
+          ? simulatedTasks
+          : [...simulatedTasks, savedTask];
 
       if (conflicts.length > 0) {
         conflictItems.push({
@@ -6371,9 +6856,10 @@ function Chat() {
       }
     }
 
-    const temporaryCount = savedTasks.filter((task) =>
-      String(task.id || "").startsWith("local-")
+    const duplicateCount = savedTasks.filter((task) =>
+      String(task.source || "").includes("duplicate")
     ).length;
+    const createdCount = Math.max(0, savedTasks.length - duplicateCount);
     const urgentCount = savedTasks.filter((task) =>
       ["cao", "high"].includes(normalizeIntentText(task.priority || ""))
     ).length;
@@ -6383,11 +6869,14 @@ function Chat() {
         id: Date.now(),
         role: "assistant",
         content: [
-          `Mình đã tạo ${savedTasks.length} task trong Task List/Calendar.`,
+          createdCount > 0
+            ? `Mình đã tạo và xác minh ${createdCount} task trong Task List/Calendar.`
+            : "Không có task mới được tạo.",
+          duplicateCount > 0
+            ? `${duplicateCount} task đã tồn tại nên mình không tạo trùng.`
+            : "",
           urgentCount > 0 ? `Trong đó có ${urgentCount} task ưu tiên cao.` : "",
-          temporaryCount > 0
-            ? `${temporaryCount} task đang được lưu tạm vì Firebase chưa cho ghi.`
-            : "Tất cả task đã được lưu.",
+          "Các task đã qua validation và kiểm tra trùng trước khi lưu.",
           conflictItems.length > 0
             ? `Có ${conflictItems.length} task bị trùng lịch: ${conflictItems
                 .slice(0, 3)
@@ -6399,6 +6888,184 @@ function Chat() {
           .join(" "),
       },
     ]);
+  };
+
+  const openMutationActionReview = ({
+    actionType,
+    taskId,
+    updatedFields = null,
+    assistantReply = "",
+  }) => {
+    const task = tasks.find((item) => item.id === taskId) || null;
+
+    setPendingMutationReview({
+      ...createDraftActionReview({
+        actionType,
+        draft: task,
+        resourceId: taskId,
+        updatedFields,
+      }),
+      state: AI_ACTION_STATES.PENDING_CONFIRMATION,
+      assistantReply,
+    });
+
+    return [
+      assistantReply,
+      task
+        ? `Tấm Cám đã chuẩn bị thao tác cho task "${task.title}".`
+        : "Tấm Cám đã chuẩn bị một thao tác với task của bạn.",
+      "Bạn cần xem lại và xác nhận trước khi Tấm Cám lưu thay đổi.",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  };
+
+  const closeMutationActionReview = (state = AI_ACTION_STATES.CANCELLED) => {
+    setPendingMutationReview((currentReview) =>
+      currentReview
+        ? {
+            ...currentReview,
+            state,
+          }
+        : null
+    );
+
+    if (state === AI_ACTION_STATES.CANCELLED) {
+      setPendingMutationReview(null);
+    }
+  };
+
+  const executePendingMutationReview = async () => {
+    if (
+      !pendingMutationReview ||
+      pendingMutationReview.state === AI_ACTION_STATES.EXECUTING
+    ) {
+      return;
+    }
+
+    setPendingMutationReview((currentReview) => ({
+      ...currentReview,
+      state: AI_ACTION_STATES.EXECUTING,
+      result: null,
+      error: "",
+    }));
+
+    const { actionType, resourceId, updatedFields, draft } = pendingMutationReview;
+    const normalizedActionType = normalizeIntentText(actionType);
+    const isDelete = normalizedActionType.includes("delete");
+    const isCalendarAction =
+      normalizedActionType.includes("calendar") || normalizedActionType.includes("event");
+
+    try {
+      let execution;
+
+      if (isCalendarAction && isDelete) {
+        execution = await deleteAiCalendarEventWithVerification({
+          user: auth.currentUser,
+          eventId: resourceId,
+          confirmed: true,
+        });
+      } else if (isCalendarAction) {
+        execution = await updateAiCalendarEventWithVerification({
+          user: auth.currentUser,
+          eventId: resourceId,
+          updatedFields,
+          confirmed: true,
+        });
+      } else if (isDelete) {
+        execution = await deleteAiTaskWithVerification({
+          user: auth.currentUser,
+          taskId: resourceId,
+          confirmed: true,
+        });
+      } else {
+        execution = await updateAiTaskWithVerification({
+          user: auth.currentUser,
+          taskId: resourceId,
+          updatedFields,
+          actionType,
+          confirmed: true,
+        });
+      }
+      const normalizedStatus = normalizeServerActionStatus(execution.status);
+
+      if (
+        normalizedStatus === AI_ACTION_STATES.COMPLETED ||
+        normalizedStatus === AI_ACTION_STATES.DUPLICATE ||
+        normalizedStatus === AI_ACTION_STATES.EXECUTION_SUCCEEDED_AUDIT_FAILED
+      ) {
+        if (isCalendarAction) {
+          setCalendarEvents((currentEvents) =>
+            isDelete
+              ? currentEvents.filter((event) => event.id !== resourceId)
+              : currentEvents.map((event) =>
+                  event.id === resourceId
+                    ? {
+                        ...event,
+                        ...execution.savedEvent,
+                      }
+                    : event
+                )
+          );
+        } else {
+          setTasks((currentTasks) =>
+            isDelete
+              ? currentTasks.filter((task) => task.id !== resourceId)
+              : currentTasks.map((task) =>
+                  task.id === resourceId
+                    ? {
+                        ...task,
+                        ...execution.savedTask,
+                      }
+                    : task
+                )
+          );
+        }
+      }
+
+      setPendingMutationReview((currentReview) => ({
+        ...currentReview,
+        state: normalizedStatus,
+        result: execution,
+        error: execution.error || "",
+      }));
+
+      appendMessages([
+        {
+          id: execution.actionId || execution.id || `mutation-${resourceId}-${normalizedStatus}`,
+          role: "assistant",
+          content: getServerResultMessage({
+            actionType,
+            result: execution,
+            taskTitle: draft?.title || "",
+          }),
+        },
+      ]);
+    } catch (error) {
+      const execution = {
+        status: AI_ACTION_STATES.FAILED,
+        error: error?.message || "Không thể kết nối server để thực hiện thao tác.",
+      };
+
+      setPendingMutationReview((currentReview) => ({
+        ...currentReview,
+        state: AI_ACTION_STATES.FAILED,
+        result: execution,
+        error: execution.error,
+      }));
+
+      appendMessages([
+        {
+          id: `mutation-${resourceId}-failed`,
+          role: "assistant",
+          content: getServerResultMessage({
+            actionType,
+            result: execution,
+            taskTitle: draft?.title || "",
+          }),
+        },
+      ]);
+    }
   };
 
   const handleSend = async () => {
@@ -6433,6 +7100,65 @@ function Chat() {
     const qState = classifyQlState(cleanMessage);
     const qAction = chooseQAction(qTable, qState);
     const qLearningPolicy = describeQPolicy(qTable, qState, qAction);
+    const authToken = auth.currentUser
+      ? await auth.currentUser.getIdToken()
+      : "";
+
+    if (authToken) {
+      const memoryResult = await extractMemoryFromMessage(
+        {
+          message: cleanMessage,
+        },
+        authToken
+      ).catch(() => null);
+
+      if (memoryResult?.handled && memoryResult.reply) {
+        appendMessages(
+          [
+            {
+              id: `memory-${conversationId}-${userMessage.id}`,
+              role: "assistant",
+              content: fixMojibake(memoryResult.reply),
+              intent: "MEMORY",
+              metadata: {
+                provider: "server",
+                model: "memory-policy",
+              },
+              createdAt: new Date().toISOString(),
+              qState,
+              qAction,
+            },
+          ],
+          conversationId
+        );
+
+        return;
+      }
+    }
+
+    const calendarAgentReply = createCalendarAgentReply(cleanMessage);
+
+    if (calendarAgentReply) {
+      const assistantMessage = {
+        id: `calendar-agent-${conversationId}-${cleanMessage.length}-${qState}`,
+        role: "assistant",
+        content: fixMojibake(calendarAgentReply.content),
+        calendarDrafts: calendarAgentReply.calendarDrafts || [],
+        intent: "LOCAL_CALENDAR_AGENT",
+        metadata: {
+          provider: "local",
+          model: "internal-calendar-agent",
+        },
+        createdAt: new Date().toISOString(),
+        qState,
+        qAction,
+      };
+
+      appendMessages([assistantMessage], conversationId);
+
+      return;
+    }
+
     const localActionReply = await handleImmediateLocalAction(cleanMessage);
 
     if (localActionReply) {
@@ -6442,6 +7168,7 @@ function Chat() {
         role: "assistant",
         content: fixMojibake(localPayload.content),
         suggestedTasks: localPayload.suggestedTasks,
+        calendarDrafts: localPayload.calendarDrafts || [],
         intent: "LOCAL_ACTION",
         metadata: {
           provider: "local",
@@ -6457,15 +7184,35 @@ function Chat() {
       return;
     }
 
+    const serverContextResult = authToken
+      ? await buildServerContext(
+          {
+            message: cleanMessage,
+            conversationId,
+          },
+          authToken
+        ).catch(() => null)
+      : null;
+    const contextBundle = serverContextResult?.context || null;
+    const serverDocumentRag = await buildServerDocumentRagContext(
+      cleanMessage,
+      authToken
+    );
+    const localDocumentContext = buildRelevantContextForMessage(cleanMessage);
     const rawChatResponse = await sendChatMessage({
       aiServiceBaseUrl: AI_SERVICE_BASE_URL,
       message: cleanMessage,
       conversationId,
       userId: auth.currentUser?.uid || "",
+      authToken,
       tasks,
       documents,
       history: getRecentChatHistory(cleanMessage),
-      relevantContext: buildRelevantContextForMessage(cleanMessage),
+      relevantContext: [
+        ...(serverDocumentRag.items || []),
+        ...localDocumentContext,
+      ].slice(0, 8),
+      retrievalStatus: serverDocumentRag.status,
       feedbackMemory: buildFeedbackMemory(),
       qLearningPolicy,
       conversationSummary: getActiveConversationSummary(conversationId),
@@ -6473,6 +7220,8 @@ function Chat() {
         displayName: auth.currentUser?.displayName || "",
         email: auth.currentUser?.email || "",
       },
+      contextBundle,
+      persistentMemory: contextBundle?.userMemoryContext?.memories || [],
     });
     const data = normalizeChatResponse(rawChatResponse);
 
@@ -6483,29 +7232,21 @@ let assistantReply = appendConfidenceText(
 let suggestedTasks = Array.isArray(data.suggestedTasks)
   ? data.suggestedTasks
   : [];
+let calendarDrafts = Array.isArray(data.calendarDrafts)
+  ? data.calendarDrafts
+  : [];
 
 if (
   data.intent === "UPDATE_TASK" &&
   data.taskId &&
   data.updatedFields
 ) {
-  await updateDoc(
-    doc(db, "tasks", data.taskId),
-    data.updatedFields
-  );
-
-  setTasks((currentTasks) =>
-    currentTasks.map((task) =>
-      task.id === data.taskId
-        ? {
-            ...task,
-            ...data.updatedFields,
-          }
-        : task
-    )
-  );
-
-  assistantReply = `${assistantReply} Tôi đã cập nhật thông tin task trong danh sách của bạn.`;
+  assistantReply = openMutationActionReview({
+    actionType: "UPDATE_TASK",
+    taskId: data.taskId,
+    updatedFields: data.updatedFields,
+    assistantReply,
+  });
 }
 
 if (
@@ -6513,23 +7254,12 @@ if (
   data.taskId &&
   data.updatedFields
 ) {
-  await updateDoc(
-    doc(db, "tasks", data.taskId),
-    data.updatedFields
-  );
-
-  setTasks((currentTasks) =>
-    currentTasks.map((task) =>
-      task.id === data.taskId
-        ? {
-            ...task,
-            ...data.updatedFields,
-          }
-        : task
-    )
-  );
-
-  assistantReply = `${assistantReply} Tôi đã cập nhật trạng thái task trong danh sách của bạn.`;
+  assistantReply = openMutationActionReview({
+    actionType: "COMPLETE_TASK",
+    taskId: data.taskId,
+    updatedFields: data.updatedFields,
+    assistantReply,
+  });
 }
 
 if (
@@ -6537,23 +7267,12 @@ if (
   data.taskId &&
   data.updatedFields
 ) {
-  await updateDoc(
-    doc(db, "tasks", data.taskId),
-    data.updatedFields
-  );
-
-  setTasks((currentTasks) =>
-    currentTasks.map((task) =>
-      task.id === data.taskId
-        ? {
-            ...task,
-            ...data.updatedFields,
-          }
-        : task
-    )
-  );
-
-  assistantReply = `${assistantReply} Tôi đã cập nhật trạng thái task trong danh sách Tasks của bạn.`;
+  assistantReply = openMutationActionReview({
+    actionType: "REOPEN_TASK",
+    taskId: data.taskId,
+    updatedFields: data.updatedFields,
+    assistantReply,
+  });
 }
 
 if (
@@ -6561,40 +7280,23 @@ if (
   data.taskId &&
   data.updatedFields
 ) {
-  await updateDoc(
-    doc(db, "tasks", data.taskId),
-    data.updatedFields
-  );
-
-  setTasks((currentTasks) =>
-    currentTasks.map((task) =>
-      task.id === data.taskId
-        ? {
-            ...task,
-            ...data.updatedFields,
-          }
-        : task
-    )
-  );
-
-  assistantReply = `${assistantReply} Tôi đã lưu các bước cần làm vào task của bạn.`;
+  assistantReply = openMutationActionReview({
+    actionType: "GENERATE_CHECKLIST",
+    taskId: data.taskId,
+    updatedFields: data.updatedFields,
+    assistantReply,
+  });
 }
 
 if (
   data.intent === "DELETE_TASK" &&
   data.taskId
 ) {
-  await deleteDoc(
-    doc(db, "tasks", data.taskId)
-  );
-
-  setTasks((currentTasks) =>
-    currentTasks.filter(
-      (task) => task.id !== data.taskId
-    )
-  );
-
-  assistantReply = `${assistantReply} Tôi đã xóa công việc này khỏi danh sách Tasks của bạn.`;
+  assistantReply = openMutationActionReview({
+    actionType: "DELETE_TASK",
+    taskId: data.taskId,
+    assistantReply,
+  });
 }
 
 if (data.task) {
@@ -6604,7 +7306,7 @@ if (data.task) {
     );
   }
 
-  const { id, ...taskData } = data.task;
+  const taskData = data.task;
 
   const newTask = {
     ...taskData,
@@ -6618,41 +7320,11 @@ if (data.task) {
     createdAt: new Date().toISOString(),
   };
 
-  let taskDocumentId = `local-${Date.now()}`;
-  let savedToFirebase = true;
-
-  try {
-    const taskDocument = await addDoc(
-      collection(db, "tasks"),
-      newTask
-    );
-    taskDocumentId = taskDocument.id;
-  } catch (error) {
-    console.warn("Could not save AI task to Firebase:", error);
-    savedToFirebase = false;
-  }
-
-  const savedTask = {
-    ...newTask,
-    id: taskDocumentId,
-    source: savedToFirebase ? newTask.source : "AI Chat (temporary)",
-  };
-
-  setTasks((currentTasks) => [
-    ...currentTasks,
-    savedTask,
-  ]);
-
-  if (
-    assistantReply.includes("lịch tôi gợi ý") ||
-    assistantReply.includes("chỉnh ngày")
-  ) {
-    pendingScheduleTaskRef.current = savedTask;
-  }
-
-  assistantReply = savedToFirebase
-    ? `${assistantReply} Tôi đã thêm công việc này vào danh sách Tasks của bạn.`
-    : `${assistantReply} Hiện Firebase chưa cho lưu, nên tôi đã thêm tạm vào phiên hiện tại.`;
+  suggestedTasks = [
+    sanitizeSuggestedTaskDraft(newTask, suggestedTasks.length),
+    ...suggestedTasks,
+  ].filter(Boolean);
+  assistantReply = `${assistantReply} Tấm Cám đã chuẩn bị task nháp. Bạn bấm "Xem/sửa rồi tạo" để kiểm tra trước khi lưu.`;
 }
 
 if (
@@ -6690,6 +7362,7 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
       role: "assistant",
       content: fixMojibake(assistantReply),
       suggestedTasks,
+      calendarDrafts,
       intent: data.intent,
       model: data.metadata?.model || data.model || "",
       sources: data.sources || [],
@@ -6990,387 +7663,70 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
   return (
     <>
     <div className="h-full min-h-[520px] bg-white border border-pink-100 rounded-3xl overflow-hidden flex flex-col">
-      <div className="px-7 py-5 border-b border-pink-100 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-4 min-w-0">
-          <div className="w-12 h-12 rounded-2xl bg-pink-500 text-white flex items-center justify-center flex-shrink-0">
-            <Bot size={24} />
-          </div>
+      <ChatHeader
+        loadingTasks={loadingTasks}
+        taskCount={tasks.length}
+        tasksError={tasksError}
+        onRetryTasks={retryTasks}
+        onClearChatHistory={handleClearChatHistory}
+        onNewConversation={handleNewConversation}
+      />
 
-          <div className="min-w-0">
-            <h1 className="text-xl font-bold">
-              TamCam AI
-            </h1>
+      <ConversationTabs
+        conversations={conversations}
+        activeConversationId={activeConversationId}
+        onSelectConversation={handleSelectConversation}
+      />
 
-            <p className="text-sm text-gray-500 truncate">
-              {loadingTasks
-                ? "Đang đọc dữ liệu công việc..."
-                : `Đã kết nối ${tasks.length} task`}
-            </p>
-          </div>
-        </div>
+      <AiStatusBanner
+        aiCloudStatus={aiCloudStatus}
+        getStatusMessage={getAiCloudStatusMessage}
+      />
 
-        <div className="flex items-center gap-2 flex-shrink-0">
-          <button
-            type="button"
-            onClick={handleClearChatHistory}
-            className="h-11 w-11 rounded-xl border border-pink-100 text-gray-500 hover:bg-pink-50 hover:text-pink-600 flex items-center justify-center transition"
-            title="Xóa lịch sử chat và tài liệu đã lưu tạm"
-          >
-            <Trash2 size={17} />
-          </button>
+      <ChatMessages
+        messages={messages}
+        messagesEndRef={messagesEndRef}
+        feedbackByMessageId={feedbackByMessageId}
+        renderFormattedMessage={renderFormattedMessage}
+        renderCalendarPlanPreview={renderCalendarPlanPreview}
+        getAssistantTraceLabel={getAssistantTraceLabel}
+        onAssistantFeedback={handleAssistantFeedback}
+        onOpenCalendarReview={(eventDraft) =>
+          setPendingCalendarReview({
+            draft: eventDraft,
+            state: AI_ACTION_STATES.PENDING_CONFIRMATION,
+            result: null,
+            error: "",
+          })
+        }
+        getTaskDraftHealth={getTaskDraftHealth}
+        openTaskDraftReview={openTaskDraftReview}
+        openTaskDraftReviewQueue={openTaskDraftReviewQueue}
+      />
 
-          <button
-            type="button"
-            onClick={handleNewConversation}
-            className="h-11 px-4 rounded-xl border border-pink-200 text-pink-600 hover:bg-pink-50 font-semibold flex items-center gap-2 transition"
-          >
-            <Plus size={18} />
-            Chat mới
-          </button>
-        </div>
-      </div>
+      <ChatQuickActions
+        loading={loadingTasks}
+        error={tasksError}
+        taskCount={tasks.length}
+        onPrompt={setMessage}
+      />
 
-      {conversations.length > 0 && (
-        <div className="px-5 py-3 border-b border-pink-100 bg-white flex gap-2 overflow-x-auto">
-          {conversations.slice(0, 8).map((conversation) => (
-            <button
-              key={conversation.id}
-              type="button"
-              onClick={() => handleSelectConversation(conversation)}
-              className={`h-9 max-w-[220px] px-3 rounded-xl text-sm truncate border transition ${
-                conversation.id === activeConversationId
-                  ? "bg-pink-500 border-pink-500 text-white"
-                  : "bg-white border-pink-100 text-gray-600 hover:bg-pink-50"
-              }`}
-              title={conversation.title || "Chat mới"}
-            >
-              {conversation.title || "Chat mới"}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {aiCloudStatus && !aiCloudStatus.ok && (
-        <div className="mx-5 mt-4 flex gap-3 rounded-2xl border border-amber-100 bg-amber-50 px-4 py-3 text-sm text-amber-700">
-          <AlertTriangle size={18} className="mt-0.5 shrink-0" />
-          <div className="min-w-0">
-            <p className="font-semibold">AI cloud chưa sẵn sàng</p>
-            <p className="mt-1">{getAiCloudStatusMessage(aiCloudStatus)}</p>
-            {aiCloudStatus.message && (
-              <p className="mt-1 break-words text-xs text-amber-600">
-                Chi tiết: {aiCloudStatus.message}
-              </p>
-            )}
-          </div>
-        </div>
-      )}
-
-      <div className="flex-1 overflow-y-auto p-7 space-y-5 bg-[#FFF9FB]">
-        {messages.map((item) => (
-          <div
-            key={item.id}
-            className={`flex gap-3 ${
-              item.role === "user"
-                ? "justify-end"
-                : "justify-start"
-            }`}
-          >
-            {item.role === "assistant" && (
-              <div className="w-9 h-9 rounded-xl bg-pink-500 text-white flex items-center justify-center flex-shrink-0">
-                <Bot size={18} />
-              </div>
-            )}
-
-            <div className="min-w-0 max-w-[min(76%,760px)]">
-              <div
-                className={`
-                  px-5
-                  py-4
-                  rounded-2xl
-                  whitespace-pre-line
-                  break-words
-                  leading-7
-                  ${
-                    item.role === "user"
-                      ? "bg-pink-500 text-white rounded-br-md"
-                      : "bg-white border border-pink-100 text-gray-700 rounded-bl-md"
-                  }
-                `}
-              >
-                {renderFormattedMessage(item.content, item.role)}
-              </div>
-
-              {item.role === "assistant" && (
-                <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-gray-400">
-                  {getAssistantTraceLabel(item) && (
-                    <span
-                      className="max-w-full truncate rounded-full border border-pink-100 bg-white px-2 py-1"
-                      title={getAssistantTraceLabel(item)}
-                    >
-                      {getAssistantTraceLabel(item)}
-                    </span>
-                  )}
-                  {Array.isArray(item.sources) && item.sources.length > 0 && (
-                    <span className="rounded-full border border-pink-100 bg-white px-2 py-1">
-                      {item.sources.length} nguồn
-                    </span>
-                  )}
-                  <span>Phản hồi</span>
-                  <button
-                    type="button"
-                    onClick={() => handleAssistantFeedback(item, "up")}
-                    className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition ${
-                      feedbackByMessageId[item.id] === "up"
-                        ? "border-emerald-200 bg-emerald-50 text-emerald-600"
-                        : "border-pink-100 bg-white text-gray-400 hover:text-emerald-600"
-                    }`}
-                    title="Câu trả lời hữu ích"
-                  >
-                    <ThumbsUp size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleAssistantFeedback(item, "down")}
-                    className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition ${
-                      feedbackByMessageId[item.id] === "down"
-                        ? "border-rose-200 bg-rose-50 text-rose-600"
-                        : "border-pink-100 bg-white text-gray-400 hover:text-rose-600"
-                    }`}
-                    title="Câu trả lời chưa đúng ý"
-                  >
-                    <ThumbsDown size={14} />
-                  </button>
-                </div>
-              )}
-
-              {item.role === "assistant" && renderCalendarPlanPreview(item)}
-
-              {item.role === "assistant" &&
-                Array.isArray(item.suggestedTasks) &&
-                item.suggestedTasks.length > 0 && (
-                  <div className="mt-3 space-y-2">
-                    {item.suggestedTasks.length > 1 && (
-                      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-pink-100 bg-pink-50 px-4 py-3">
-                        <span className="text-sm font-medium text-gray-700">
-                          {item.suggestedTasks.length} task gợi ý từ TamCam AI
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => openTaskDraftReviewQueue(item.suggestedTasks)}
-                          className="inline-flex items-center gap-2 rounded-xl bg-pink-500 px-4 py-2 text-sm font-semibold text-white hover:bg-pink-600 transition"
-                        >
-                          <Plus size={15} />
-                          Duyệt tất cả
-                        </button>
-                      </div>
-                    )}
-                    {item.suggestedTasks.map((taskDraft, index) => {
-                      const draftHealth = getTaskDraftHealth(taskDraft);
-                      const previewSteps = draftHealth.checklist.slice(0, 3);
-
-                      return (
-                        <div
-                          key={`${taskDraft.title || "task"}-${index}`}
-                          className="rounded-2xl border border-pink-100 bg-white px-4 py-3 shadow-sm"
-                        >
-                          <div className="flex flex-wrap items-start justify-between gap-3">
-                            <div className="min-w-0 flex-1">
-                              <p
-                                className="task-title font-semibold text-gray-900"
-                                title={taskDraft.title || "Task gợi ý"}
-                              >
-                                {taskDraft.title || "Task gợi ý"}
-                              </p>
-                              <p className="text-sm text-gray-500 mt-1">
-                                {(taskDraft.deadline || taskDraft.startDate || "Chưa có ngày")}{" "}
-                                {taskDraft.startTime ? `• ${taskDraft.startTime}` : ""}
-                                {" "}
-                                • {taskDraft.priority || "Trung bình"}
-                              </p>
-                            </div>
-                            <span
-                              className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                                draftHealth.warnings.length === 0
-                                  ? "bg-emerald-50 text-emerald-700"
-                                  : "bg-amber-50 text-amber-700"
-                              }`}
-                            >
-                              {draftHealth.warnings.length === 0 ? "Sẵn sàng" : "Cần duyệt"}
-                            </span>
-                          </div>
-
-                          {taskDraft.description && (
-                            <p className="mt-2 line-clamp-2 text-sm leading-6 text-gray-600">
-                              {taskDraft.description}
-                            </p>
-                          )}
-
-                          {previewSteps.length > 0 && (
-                            <ul className="mt-2 space-y-1 rounded-xl bg-pink-50 px-3 py-2 text-sm text-gray-600">
-                              {previewSteps.map((step, stepIndex) => (
-                                <li key={`${step}-${stepIndex}`} className="line-clamp-1">
-                                  - {step}
-                                </li>
-                              ))}
-                            </ul>
-                          )}
-
-                          {draftHealth.warnings.length > 0 && (
-                            <p className="mt-2 text-xs font-medium text-amber-700">
-                              {draftHealth.warnings.slice(0, 2).join(" • ")}
-                            </p>
-                          )}
-
-                          <button
-                            type="button"
-                            onClick={() => openTaskDraftReview(taskDraft, index)}
-                            className="mt-3 inline-flex items-center gap-2 rounded-xl bg-pink-500 px-4 py-2 text-sm font-semibold text-white hover:bg-pink-600 transition"
-                          >
-                            <Plus size={15} />
-                            Xem/sửa rồi tạo
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-            </div>
-
-            {item.role === "user" && (
-              <div className="w-9 h-9 rounded-xl bg-gray-100 text-gray-600 flex items-center justify-center flex-shrink-0">
-                <User size={18} />
-              </div>
-            )}
-          </div>
-        ))}
-
-        <div ref={messagesEndRef} />
-      </div>
-
-      <div className="p-5 border-t border-pink-100 bg-white">
-        <div className="flex items-end gap-3 border border-pink-200 rounded-2xl p-3 focus-within:border-pink-400">
-          <input
-            ref={chatFileInputRef}
-            type="file"
-            className="hidden"
-            onChange={handleChatFileUpload}
-          />
-
-          <button
-            type="button"
-            onClick={() => chatFileInputRef.current?.click()}
-            disabled={uploadingChatFile}
-            className="w-11 h-11 rounded-xl border border-pink-200 text-pink-500 hover:bg-pink-50 flex items-center justify-center transition disabled:opacity-50 disabled:cursor-not-allowed"
-            title="Upload tài liệu để TamCam AI phân tích"
-          >
-            <Upload size={19} />
-          </button>
-
-          <textarea
-            value={message}
-            onChange={(event) =>
-              setMessage(event.target.value)
-            }
-            onKeyDown={handleKeyDown}
-            placeholder="Hỏi TamCam AI về công việc của bạn..."
-            rows={1}
-            className="flex-1 resize-none outline-none px-2 py-2 max-h-32"
-          />
-
-          <button
-            type="button"
-            onClick={handleSend}
-            disabled={
-              !message.trim()
-            }
-            className="w-11 h-11 rounded-xl bg-pink-500 hover:bg-pink-600 text-white flex items-center justify-center transition disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <Send size={19} />
-          </button>
-        </div>
-
-        {uploadingChatFile && (
-          <p className="text-sm text-pink-500 mt-2">
-            TamCam AI đang đọc và phân tích file...
-          </p>
-        )}
-      </div>
+      <ChatComposer
+        fileInputRef={chatFileInputRef}
+        message={message}
+        uploadingChatFile={uploadingChatFile}
+        onFileUpload={handleChatFileUpload}
+        onFileButtonClick={() => chatFileInputRef.current?.click()}
+        onMessageChange={setMessage}
+        onKeyDown={handleKeyDown}
+        onSend={handleSend}
+      />
     </div>
-    {createdTaskPreview && (
-      <div className="fixed bottom-6 right-6 z-40 w-[min(420px,calc(100vw-32px))] rounded-3xl border border-pink-100 bg-white p-5 shadow-2xl">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-sm font-semibold text-pink-600">
-              Task vừa được tạo
-            </p>
-            <h3 className="mt-1 line-clamp-2 font-bold text-gray-900">
-              {createdTaskPreview.task.title}
-            </h3>
-          </div>
-          <button
-            type="button"
-            onClick={() => setCreatedTaskPreview(null)}
-            className="h-9 w-9 rounded-xl border border-pink-100 text-gray-500 hover:bg-pink-50"
-            title="Đóng preview"
-          >
-            x
-          </button>
-        </div>
-
-        <p className="mt-2 text-sm text-gray-500">
-          {formatTaskSchedule(createdTaskPreview.task)} • {createdTaskPreview.task.priority || "Trung bình"}
-        </p>
-
-        {createdTaskPreview.task.description && (
-          <p className="mt-3 line-clamp-3 text-sm leading-6 text-gray-700">
-            {createdTaskPreview.task.description}
-          </p>
-        )}
-
-        {Array.isArray(createdTaskPreview.task.checklist) &&
-          createdTaskPreview.task.checklist.length > 0 && (
-            <div className="mt-3 rounded-2xl bg-pink-50 px-4 py-3">
-              <p className="text-sm font-semibold text-gray-700">
-                Checklist
-              </p>
-              <ul className="mt-2 space-y-1 text-sm text-gray-600">
-                {createdTaskPreview.task.checklist.slice(0, 3).map((step) => (
-                  <li key={step.id || step.title}>
-                    - {step.title || step}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-        {createdTaskPreview.conflicts?.length > 0 && (
-          <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-            Có trùng lịch với {createdTaskPreview.conflicts.length} task khác.
-          </div>
-        )}
-
-        <div className="mt-4 flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              window.location.href = `/tasks?highlightTaskId=${createdTaskPreview.task.id}`;
-            }}
-            className="rounded-2xl bg-pink-500 px-4 py-2 text-sm font-semibold text-white hover:bg-pink-600"
-          >
-            Xem trong Tasks
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              window.location.href = `/calendar?highlightTaskId=${createdTaskPreview.task.id}`;
-            }}
-            className="rounded-2xl border border-pink-100 px-4 py-2 text-sm font-semibold text-pink-600 hover:bg-pink-50"
-          >
-            Xem lịch
-          </button>
-        </div>
-      </div>
-    )}
+    <CreatedTaskPreview
+      preview={createdTaskPreview}
+      formatTaskSchedule={formatTaskSchedule}
+      onClose={() => setCreatedTaskPreview(null)}
+    />
     {reviewingTaskDraft && (
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4 py-6">
         <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl border border-pink-100 bg-white shadow-2xl">
@@ -7432,6 +7788,40 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
                 </ul>
               </div>
             )}
+
+            {reviewActionState !== AI_ACTION_STATES.PENDING_CONFIRMATION &&
+              reviewActionState !== AI_ACTION_STATES.EDITING && (
+                <div
+                  className={`rounded-2xl border px-4 py-3 text-sm ${
+                    reviewActionState === AI_ACTION_STATES.EXECUTING
+                      ? "border-pink-200 bg-pink-50 text-pink-700"
+                      : reviewActionState === AI_ACTION_STATES.COMPLETED ||
+                          reviewActionState === AI_ACTION_STATES.DUPLICATE
+                        ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                        : "border-amber-200 bg-amber-50 text-amber-900"
+                  }`}
+                >
+                  <p className="font-semibold">
+                    {reviewActionState === AI_ACTION_STATES.EXECUTING
+                      ? getExecutingText("createTask")
+                      : getServerResultMessage({
+                          actionType: "createTask",
+                          result: reviewActionResult,
+                          taskTitle: reviewingTaskDraft.title,
+                        })}
+                  </p>
+                  {reviewActionState === AI_ACTION_STATES.VERIFICATION_FAILED && (
+                    <p className="mt-1">
+                      Task chưa được xem là hoàn tất vì server chưa xác minh được dữ liệu sau khi ghi.
+                    </p>
+                  )}
+                  {reviewActionState === AI_ACTION_STATES.EXECUTION_SUCCEEDED_AUDIT_FAILED && (
+                    <p className="mt-1">
+                      Không tự gửi lại thao tác để tránh tạo trùng. Bạn có thể kiểm tra trong Task List.
+                    </p>
+                  )}
+                </div>
+              )}
 
             <label className="block">
               <span className="text-sm font-semibold text-gray-700">
@@ -7639,18 +8029,38 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
             <button
               type="button"
               onClick={handleConfirmReviewedTask}
-              disabled={!getTaskDraftHealth(reviewingTaskDraft).canCreate}
+              disabled={
+                !getTaskDraftHealth(reviewingTaskDraft).canCreate ||
+                reviewActionState === AI_ACTION_STATES.EXECUTING
+              }
               className="rounded-2xl bg-pink-500 px-5 py-3 font-semibold text-white hover:bg-pink-600 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {reviewTaskQueue.length > 0 &&
-              reviewTaskQueueIndex < reviewTaskQueue.length - 1
-                ? "Tạo và tiếp tục"
-                : "Tạo task"}
+              {reviewActionState === AI_ACTION_STATES.EXECUTING
+                ? getExecutingText("createTask")
+                : reviewTaskQueue.length > 0 &&
+                    reviewTaskQueueIndex < reviewTaskQueue.length - 1
+                  ? "Tạo và tiếp tục"
+                  : "Tạo task"}
             </button>
           </div>
         </div>
       </div>
     )}
+    <CalendarReviewModal
+      review={pendingCalendarReview}
+      onClose={() => setPendingCalendarReview(null)}
+      onUpdateField={updateCalendarReviewField}
+      onConfirm={handleConfirmCalendarReview}
+      getExecutingText={getExecutingText}
+      getServerResultMessage={getServerResultMessage}
+    />
+    <MutationReviewModal
+      review={pendingMutationReview}
+      onClose={() => closeMutationActionReview()}
+      onExecute={executePendingMutationReview}
+      getExecutingText={getExecutingText}
+      getServerResultMessage={getServerResultMessage}
+    />
     </>
   );
 }

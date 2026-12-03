@@ -2019,6 +2019,7 @@ function createKpiUpdateTasks(text) {
   return tasks;
 }
 
+// eslint-disable-next-line no-unused-vars
 function createReferenceProcessTasks(text) {
   const searchable = cleanSearchText(text);
   const preview = normalizeText(text).slice(0, 1200);

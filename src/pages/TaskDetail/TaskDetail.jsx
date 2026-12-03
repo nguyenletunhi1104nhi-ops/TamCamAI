@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
-import { deleteDoc, doc, getDoc } from "firebase/firestore";
+import { useParams } from "react-router-dom";
+import { doc, getDoc } from "firebase/firestore";
 import { auth, db } from "../../firebase/firebase";
 
 import TaskHeader from "../../components/taskDetail/TaskHeader";
@@ -11,34 +11,11 @@ import ActionButtons from "../../components/taskDetail/ActionButtons";
 
 function TaskDetail() {
   const { id } = useParams();
-  const navigate = useNavigate();
 
   const [task, setTask] = useState(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-
-     const handleDeleteTask = async () => {
-  const confirmDelete = window.confirm(
-    "Bạn có chắc muốn xóa task này không?"
-  );
-
-  if (!confirmDelete) {
-    return;
-  }
-
-  try {
-    await deleteDoc(doc(db, "tasks", id));
-
-    alert("Đã xóa task.");
-
-    navigate("/tasks");
-  } catch (error) {
-    console.error("Delete task error:", error);
-    alert("Không thể xóa task.");
-  }
-};
-
     async function fetchTask() {
       try {
         const taskRef = doc(db, "tasks", id);

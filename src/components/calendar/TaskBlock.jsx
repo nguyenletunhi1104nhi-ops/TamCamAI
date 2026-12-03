@@ -53,9 +53,16 @@ function TaskBlock({ event, highlighted = false }) {
   }px) / ${overlapCount})`;
   const blockLeft = `calc(${event.day} * ${dayWidth}% + ${gap}px + (${blockWidth} + ${innerGap}px) * ${overlapIndex})`;
 
+  const targetPath =
+    event.sourceType === "calendarEvent"
+      ? event.taskId
+        ? `/task/${event.taskId}`
+        : "/calendar"
+      : `/task/${event.id}`;
+
   return (
     <Link
-      to={`/task/${event.id}`}
+      to={targetPath}
       id={`calendar-task-${event.id}`}
       className={`absolute rounded-xl p-3 border overflow-hidden hover:shadow-md transition ${
         highlighted ? "shadow-lg ring-4 ring-pink-100 z-20" : "shadow-sm"

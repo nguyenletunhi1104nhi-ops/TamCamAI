@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { collection, onSnapshot, orderBy, query, where } from "firebase/firestore";
-import { auth, db } from "../../firebase/firebase";
+import { useUserTasks } from "../../hooks/useUserTasks";
+import TaskSyncError from "../../components/task/TaskSyncError";
 
 import TaskCard from "../../components/task/TaskCard";
 import SearchBar from "../../components/task/SearchBar";
@@ -9,44 +9,11 @@ import FilterBar from "../../components/task/FilterBar";
 import EmptyTask from "../../components/task/EmptyTask";
 
 function Task() {
-  const [tasks, setTasks] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const { tasks, loading, error, retry } = useUserTasks();
   const [searchTerm, setSearchTerm] = useState("");
   const [activeFilter, setActiveFilter] = useState("all");
   const location = useLocation();
   const highlightedTaskId = new URLSearchParams(location.search).get("highlightTaskId");
-
-  useEffect(() => {
-    if (!auth.currentUser) {
-      setLoading(false);
-      return undefined;
-    }
-
-    const tasksQuery = query(
-      collection(db, "tasks"),
-      where("userId", "==", auth.currentUser.uid),
-      orderBy("createdAt", "desc")
-    );
-
-    const unsubscribe = onSnapshot(
-      tasksQuery,
-      (snapshot) => {
-        const taskList = snapshot.docs.map((taskDoc) => ({
-          id: taskDoc.id,
-          ...taskDoc.data(),
-        }));
-
-        setTasks(taskList);
-        setLoading(false);
-      },
-      (error) => {
-        console.error("Get tasks error:", error);
-        setLoading(false);
-      }
-    );
-
-    return () => unsubscribe();
-  }, []);
 
   useEffect(() => {
     if (loading || !highlightedTaskId) return undefined;
@@ -115,6 +82,8 @@ function Task() {
   if (loading) {
     return <p className="text-gray-500">Đang tải task...</p>;
   }
+
+  if (error) return <TaskSyncError error={error} onRetry={retry} />;
 
   return (
     <div className="space-y-8">

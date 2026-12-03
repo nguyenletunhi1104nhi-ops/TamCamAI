@@ -4,13 +4,13 @@ import { useLocation, useNavigate } from "react-router-dom";
 import {
   collection,
   doc,
-  getDoc,
   onSnapshot,
   query,
   where,
 } from "firebase/firestore";
 
-import { auth, db } from "../../firebase/firebase";
+import { db } from "../../firebase/firebase";
+import { useAuthUser } from "../../hooks/useAuthUser";
 import {
   detectScheduleConflicts,
   getEffectiveTaskDate,
@@ -103,6 +103,7 @@ function buildNotificationItems(tasks, currentTime) {
 }
 function Header() {
   const navigate = useNavigate();
+  const user = useAuthUser();
   const location = useLocation();
 
   const [tasks, setTasks] = useState([]);
@@ -119,59 +120,23 @@ function Header() {
   }, []);
 
   useEffect(() => {
-    async function fetchUserProfile() {
-      if (!auth.currentUser) return;
-
-      try {
-        const userRef = doc(db, "users", auth.currentUser.uid);
-        const userSnap = await getDoc(userRef);
-
-        if (userSnap.exists()) {
-          const userData = userSnap.data();
-          setUserName(
-            userData.fullName ||
-              userData.name ||
-              auth.currentUser.displayName ||
-              "Bạn"
-          );
-          return;
-        }
-
-        setUserName(auth.currentUser.displayName || "Bạn");
-      } catch (error) {
-        console.error("Get header user error:", error);
-        setUserName(auth.currentUser?.displayName || "Bạn");
-      }
-    }
-
-    fetchUserProfile();
-  }, []);
+    setUserName(user?.displayName?.trim() || "");
+    if (!user) return;
+    return onSnapshot(doc(db, "users", user.uid), (snapshot) => {
+      const profile = snapshot.data();
+      setUserName(user.displayName?.trim() || profile?.fullName?.trim() || "");
+    }, () => setUserName(user.displayName?.trim() || ""));
+  }, [user]);
 
   useEffect(() => {
-    if (!auth.currentUser) return;
-
-    const tasksQuery = query(
-      collection(db, "tasks"),
-      where("userId", "==", auth.currentUser.uid)
+    setTasks([]);
+    if (!user) return;
+    return onSnapshot(
+      query(collection(db, "tasks"), where("userId", "==", user.uid)),
+      (snapshot) => setTasks(snapshot.docs.map((item) => ({ ...item.data(), id: item.id }))),
+      () => setTasks([])
     );
-
-    const unsubscribe = onSnapshot(
-      tasksQuery,
-      (snapshot) => {
-        setTasks(
-          snapshot.docs.map((taskDocument) => ({
-            id: taskDocument.id,
-            ...taskDocument.data(),
-          }))
-        );
-      },
-      (error) => {
-        console.error("Header notification error:", error);
-      }
-    );
-
-    return () => unsubscribe();
-  }, []);
+  }, [user]);
 
   const pageTitleMap = {
     "/": "Dashboard",
@@ -210,7 +175,7 @@ function Header() {
       <div>
         <h1 className="text-3xl font-bold">{pageTitle}</h1>
         <p className="text-gray-500 mt-1">
-          Chào mừng trở lại, {userName || "bạn"}!
+          {userName ? `Chào ${userName}!` : "Chào bạn"}
         </p>
       </div>
 
@@ -297,7 +262,7 @@ function Header() {
           </div>
           <div className="text-left">
             <p className="font-semibold leading-5">{userName || "Bạn"}</p>
-            <p className="text-xs text-gray-500">TamCam user</p>
+            <p className="text-xs text-gray-500">Hồ sơ cá nhân</p>
           </div>
         </button>
       </div>

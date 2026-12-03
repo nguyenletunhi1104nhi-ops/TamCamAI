@@ -1,5 +1,44 @@
 # TamCam AI Beta Deployment
 
+## Firebase authentication for AI endpoints
+
+FastAPI verifies the Firebase ID token on `/chat`, `/analyze-document`,
+`/rewrite-task-draft`, `/skills` and `/health` (including paid provider probes).
+Send `Authorization: Bearer <Firebase ID token>` and configure
+`FIREBASE_PROJECT_ID=tamcam---ai` on both backends. Verification checks signature,
+expiry/issued-at, audience, issuer and subject. `/chat` rejects a different body
+`userId` and derives identity from the verified token.
+
+Install the updated `ai-service/requirements.txt` before restarting FastAPI.
+Verification uses Google's public certificates with HTTP caching; it needs outbound
+HTTPS access to Google, but no service-account private key on FastAPI.
+Missing/invalid tokens return 401; identity mismatch returns 403; unavailable
+certificate verification returns 503. There is no authentication bypass for local mode.
+
+The browser sends its ID token for chat, rewrite and health requests. Node requires
+a Firebase ID token for upload and forwards that same token to FastAPI for analysis.
+Deploy these backend changes and the matching frontend together.
+
+`GET /` remains public for liveness checks without invoking AI. CLI health and chat
+evaluations need `FIREBASE_ID_TOKEN`; chat evaluations also need `FIREBASE_TEST_UID`.
+Tokens must never be logged or committed.
+
+No gateway authentication or IP allowlist is configured in this repository.
+Any infrastructure-level controls must be verified and documented by the deployment
+owner; application authentication does not depend on them. CORS is not authentication.
+
+## Notifications and real-service verification
+
+Reminder watchers follow Firebase auth state and notification permission changes.
+Permission is requested from the Settings button. Signing out or revoking permission
+stops the watcher; signing in or granting permission starts it again.
+These reminders run while the page is active. Notifications after closing the app
+require a separate FCM/service-worker or server-job implementation.
+
+See [REAL_SERVICE_TEST.md](REAL_SERVICE_TEST.md) for real embedding/provider/Firestore
+integration checks and the separate browser walkthrough. `Chat.jsx` decomposition
+remains a follow-up change, outside this patch.
+
 ## 1. Frontend environment
 
 Firebase Hosting only serves the React frontend. Upload, AI chat, document analysis,
@@ -59,6 +98,34 @@ Node/Express start command:
 npm install
 npm start
 ```
+
+### Semantic RAG / document search environment
+
+Set these only on the Node/Express server. Do not put embedding secrets in
+Firebase Hosting or any `VITE_` variable:
+
+```env
+RAG_EMBEDDING_PROVIDER=openai-compatible
+RAG_EMBEDDING_BASE_URL=https://api.openai.com/v1
+RAG_EMBEDDING_MODEL=your-multilingual-embedding-model
+RAG_EMBEDDING_API_KEY=your_server_side_embedding_key
+RAG_EMBEDDING_DIMENSIONS=
+RAG_EMBEDDING_BATCH_SIZE=16
+RAG_EMBEDDING_TIMEOUT_MS=12000
+RAG_VECTOR_STORE=firestore-native
+RAG_VECTOR_DISTANCE_MEASURE=COSINE
+RAG_VECTOR_DISTANCE_THRESHOLD=
+```
+
+After setting the env vars and deploying the Firestore vector index, verify with:
+
+```powershell
+$env:REQUIRE_PRODUCTION_RAG="1"
+npm run test:semantic-rag:production
+```
+
+If the check reports `productionVerified: false`, Tấm Cám will keep working in
+degraded retrieval mode, but P3 semantic RAG is not production-verified yet.
 
 ## 3. FastAPI AI service environment
 

@@ -9,7 +9,7 @@ import {
   setDoc,
   where,
 } from "firebase/firestore";
-import { onAuthStateChanged } from "firebase/auth";
+import { onAuthStateChanged, updateProfile } from "firebase/auth";
 import {
   FiCamera,
   FiCheckCircle,
@@ -160,6 +160,7 @@ function Profile() {
     try {
       setSaving(true);
 
+      await updateProfile(user, { displayName: profile.fullName.trim() });
       await setDoc(
         doc(db, "users", user.uid),
         {

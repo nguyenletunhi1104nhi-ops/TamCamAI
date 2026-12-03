@@ -4,12 +4,42 @@ import multer from "multer";
 import dotenv from "dotenv";
 import mammoth from "mammoth";
 import { PDFParse } from "pdf-parse";
+import JSZip from "jszip";
 import {
   buildDocumentIntelligence,
   extractTasks,
   inferLocalDocumentMetadata,
   normalizeExtractedTasks,
 } from "./utils/extractTasks.js";
+import {
+  buildSemanticDocumentIntelligence,
+  chunkDocument,
+} from "./utils/documentIntelligence.js";
+import {
+  createEmbeddingProvider,
+  embedChunksWithProvider,
+  getEmbeddingProviderStatus,
+} from "./utils/embeddingProvider.js";
+import {
+  buildGroundedAnswer,
+  retrieveRelevantChunks,
+} from "./utils/retrievalService.js";
+import { createVectorStore, getVectorStoreStatus } from "./utils/vectorStore.js";
+import {
+  extractBearerToken,
+  requireFirebaseRequest,
+} from "./utils/firebaseToken.js";
+import { createAiActionServerRuntime } from "./utils/aiActionServerRuntime.js";
+import { createFirestoreActionDeps } from "./utils/aiActionFirestoreDeps.js";
+import { createContextBuilder } from "./utils/contextBuilder.js";
+import {
+  detectForgetMemoryIntent,
+  detectMemoryCandidates,
+  isExplicitMemoryCommand,
+  isMemoryRecallQuestion,
+} from "./utils/memoryDetector.js";
+import { createMemoryService } from "./utils/memoryService.js";
+import { getAdminFieldValue, getAdminFirestore } from "./utils/serverFirebase.js";
 
 dotenv.config();
 
@@ -99,6 +129,47 @@ function stripMarkup(text) {
     .replace(/[{}\\]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function decodeXmlText(text) {
+  return String(text || "")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, code) =>
+      String.fromCharCode(parseInt(code, 16))
+    );
+}
+
+async function extractPptxText(file) {
+  const zip = await JSZip.loadAsync(file.buffer);
+  const slideEntries = Object.values(zip.files)
+    .filter((entry) => /^ppt\/slides\/slide\d+\.xml$/i.test(entry.name))
+    .sort((firstEntry, secondEntry) => {
+      const firstIndex = Number(firstEntry.name.match(/slide(\d+)\.xml/i)?.[1] || 0);
+      const secondIndex = Number(secondEntry.name.match(/slide(\d+)\.xml/i)?.[1] || 0);
+
+      return firstIndex - secondIndex;
+    });
+
+  const slideTexts = [];
+
+  for (const [index, entry] of slideEntries.entries()) {
+    const xml = await entry.async("text");
+    const textRuns = [...xml.matchAll(/<a:t[^>]*>([\s\S]*?)<\/a:t>/g)]
+      .map((match) => decodeXmlText(match[1]).replace(/\s+/g, " ").trim())
+      .filter(Boolean);
+    const uniqueRuns = [...new Set(textRuns)];
+
+    if (uniqueRuns.length > 0) {
+      slideTexts.push([`Slide ${index + 1}:`, uniqueRuns.join("\n")].join("\n"));
+    }
+  }
+
+  return slideTexts.join("\n\n").trim();
 }
 
 function parseCsvRows(text) {
@@ -1019,7 +1090,7 @@ function analyzeSpreadsheetRowsV2(rows, sheetName = "Sheet1") {
           });
         }
 
-        if (false && points.length >= 3) {
+        if (process.env.ENABLE_SECONDARY_FORECAST === "true" && points.length >= 3) {
           const recentPoints = points.slice(-3);
           const recentAverage =
             recentPoints.reduce((total, point) => total + point.total, 0) /
@@ -1115,7 +1186,7 @@ async function extractSpreadsheetDataInsights(file) {
   }
 
   const extension = getFileExtension(file);
-  let sheets = [];
+  let sheets;
 
   if (extension === "csv") {
     sheets = [
@@ -1364,10 +1435,23 @@ function buildAnalyzeResponse({
     };
   }
 
+  const semanticIntelligence = buildSemanticDocumentIntelligence({
+    file,
+    text,
+    documentType,
+    existingIntelligence: intelligence,
+    tasks: normalizedTasks,
+    dataInsights,
+    analysisRouter,
+  });
+  const finalDocumentType =
+    semanticIntelligence.documentClassification?.documentType || documentType;
+
   return {
     success: true,
     file: buildFileInfo(file),
-    documentType,
+    documentType: finalDocumentType,
+    legacyDocumentType: documentType,
     documentPurpose,
     analysisRouter,
     isActionable: finalIsActionable,
@@ -1400,6 +1484,10 @@ function buildAnalyzeResponse({
       Array.isArray(suggestedTasks) ? suggestedTasks : []
     ),
     ...intelligence,
+    ...semanticIntelligence,
+    sourceHash: semanticIntelligence.documentMetadata?.sourceHash || "",
+    documentSections: intelligence.documentSections || [],
+    keywords: intelligence.keywords || [],
   };
 }
 
@@ -1431,11 +1519,12 @@ function createFallbackAnalysis(file, text, reason, dataInsights = null) {
   });
 }
 
-async function analyzeWithAiService(file, text, dataInsights = null) {
+async function analyzeWithAiService(file, text, dataInsights = null, authToken = "") {
   const aiResponse = await fetch(AI_SERVICE_URL, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
+      Authorization: `Bearer ${authToken}`,
     },
     body: JSON.stringify({
       text,
@@ -1445,17 +1534,15 @@ async function analyzeWithAiService(file, text, dataInsights = null) {
     signal: AbortSignal.timeout(30000),
   });
 
-  let aiData = null;
+  const aiData = await aiResponse.json().catch(() => null);
 
-  try {
-    aiData = await aiResponse.json();
-  } catch {
+  if (!aiData) {
     throw new Error(
       `AI service returned invalid JSON (${aiResponse.status})`
     );
   }
 
-  console.log("Gemini analysis result:", aiData);
+  console.log("AI document analysis result:", aiData);
 
   if (!aiResponse.ok) {
     const error = new Error(
@@ -1561,6 +1648,20 @@ async function extractText(file) {
     return result.value;
   }
 
+  if (extension === "pptx") {
+    const text = await extractPptxText(file);
+
+    if (text) {
+      return text;
+    }
+
+    return [
+      `PRESENTATION: ${decodeFileName(file.originalname)}`,
+      "Server đã mở file PPTX nhưng chưa tìm thấy text trong các slide.",
+      "Nếu slide chủ yếu là ảnh, hãy xuất sang PDF có OCR hoặc gửi bản có text thật.",
+    ].join("\n");
+  }
+
   if (extension === "pdf") {
     const parser = new PDFParse({
       data: file.buffer,
@@ -1580,7 +1681,7 @@ async function extractText(file) {
     `Kieu file: ${file.mimetype || extension || "unknown"}`,
     `Dung luong: ${file.size} bytes`,
     "TamCam AI da luu thong tin file, nhung server hien chua trich xuat duoc noi dung text tu dinh dang nay.",
-    "Hay chuyen file sang PDF, DOCX, TXT, CSV hoac XLSX neu muon phan tich noi dung chi tiet.",
+    "Hay chuyen file sang PDF, DOCX, PPTX, TXT, CSV hoac XLSX neu muon phan tich noi dung chi tiet.",
   ].join("\n");
 }
 
@@ -1594,7 +1695,7 @@ function getAiServiceBaseUrl() {
   try {
     const url = new URL(AI_SERVICE_URL);
     return `${url.protocol}//${url.host}`;
-  } catch (error) {
+  } catch {
     return "";
   }
 }
@@ -1641,6 +1742,8 @@ async function checkAiServiceHealth() {
 app.get("/api/health", async (req, res) => {
   const aiService = await checkAiServiceHealth();
   const allOk = aiService.ok;
+  const embeddingProvider = createEmbeddingProvider();
+  const vectorStore = createVectorStore();
 
   res.status(allOk ? 200 : 503).json({
     success: allOk,
@@ -1658,12 +1761,528 @@ app.get("/api/health", async (req, res) => {
         clientOriginsConfigured: CLIENT_ORIGINS.length > 0,
         clientOrigins: CLIENT_ORIGINS,
       },
+      semanticRag: {
+        embedding: getEmbeddingProviderStatus(embeddingProvider),
+        vectorStore: getVectorStoreStatus(vectorStore),
+        defaultMode:
+          embeddingProvider.isSemantic() && vectorStore.isConfigured()
+            ? "semantic"
+            : embeddingProvider.isSemantic()
+              ? "unavailable"
+              : "degraded_lexical",
+        productionReady:
+          embeddingProvider.isSemantic() &&
+          getEmbeddingProviderStatus(embeddingProvider).configured &&
+          vectorStore.isConfigured() &&
+          getVectorStoreStatus(vectorStore).productionIndex,
+      },
     },
   });
 });
 
+app.post("/api/ai-actions/execute", requireFirebaseRequest, async (req, res) => {
+  try {
+    const runtime = createAiActionServerRuntime(createFirestoreActionDeps());
+    const result = await runtime.execute({
+      authUser: req.authUser,
+      body: req.body || {},
+    });
+
+    return res.status(result.statusCode).json(result.body);
+  } catch (error) {
+    console.error("AI action execution error:", error);
+
+    return res.status(500).json({
+      ok: false,
+      status: "failed",
+      error: "AI_ACTION_EXECUTION_FAILED",
+      message: error?.message || "Could not execute AI action.",
+    });
+  }
+});
+
+function createMemoryRuntime() {
+  const db = getAdminFirestore();
+  const FieldValue = getAdminFieldValue();
+  const memoryService = createMemoryService({ db, FieldValue });
+  const contextBuilder = createContextBuilder({ db, memoryService });
+
+  return {
+    memoryService,
+    contextBuilder,
+  };
+}
+
+app.get("/api/memory", requireFirebaseRequest, async (req, res) => {
+  try {
+    const { memoryService } = createMemoryRuntime();
+    const memories = await memoryService.listMemories(req.authUser.uid);
+
+    return res.json({
+      success: true,
+      memories,
+    });
+  } catch (error) {
+    console.error("Memory list error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: error?.message || "Could not list memories.",
+    });
+  }
+});
+
+app.post("/api/memory", requireFirebaseRequest, async (req, res) => {
+  try {
+    const { memoryService } = createMemoryRuntime();
+    const result = await memoryService.saveMemory(req.authUser.uid, req.body?.memory || req.body || {});
+
+    return res.status(result.ok ? 200 : 422).json({
+      success: result.ok,
+      ...result,
+    });
+  } catch (error) {
+    console.error("Memory save error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: error?.message || "Could not save memory.",
+    });
+  }
+});
+
+app.patch("/api/memory/:memoryId", requireFirebaseRequest, async (req, res) => {
+  try {
+    const { memoryService } = createMemoryRuntime();
+    const result = await memoryService.updateMemory(
+      req.authUser.uid,
+      req.params.memoryId,
+      req.body?.patch || req.body || {}
+    );
+
+    return res.status(result.ok ? 200 : result.status === "not_found" ? 404 : 422).json({
+      success: result.ok,
+      ...result,
+    });
+  } catch (error) {
+    console.error("Memory update error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: error?.message || "Could not update memory.",
+    });
+  }
+});
+
+app.delete("/api/memory/:memoryId", requireFirebaseRequest, async (req, res) => {
+  try {
+    const { memoryService } = createMemoryRuntime();
+    const result = await memoryService.forgetMemory(req.authUser.uid, {
+      memoryId: req.params.memoryId,
+    });
+
+    return res.status(result.ok ? 200 : 404).json({
+      success: result.ok,
+      ...result,
+    });
+  } catch (error) {
+    console.error("Memory delete error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: error?.message || "Could not delete memory.",
+    });
+  }
+});
+
+app.post("/api/memory/extract", requireFirebaseRequest, async (req, res) => {
+  try {
+    const message = String(req.body?.message || "");
+    const { memoryService } = createMemoryRuntime();
+    const forgetIntent = detectForgetMemoryIntent(message);
+
+    if (forgetIntent) {
+      const result = await memoryService.forgetMemory(req.authUser.uid, forgetIntent);
+
+      return res.json({
+        success: true,
+        action: "forget",
+        handled: true,
+        result,
+        reply: result.ok
+          ? `Đã xóa khỏi bộ nhớ: ${result.memory.summary}`
+          : "Mình chưa tìm thấy thông tin phù hợp để xóa trong bộ nhớ.",
+      });
+    }
+
+    if (isMemoryRecallQuestion(message)) {
+      const memories = await memoryService.listMemories(req.authUser.uid);
+
+      return res.json({
+        success: true,
+        action: "recall",
+        handled: true,
+        memories,
+        reply:
+          memories.length > 0
+            ? `Mình đang nhớ ${memories.length} thông tin ổn định về bạn:\n${memories
+                .slice(0, 8)
+                .map((memory, index) => `${index + 1}. ${memory.summary}`)
+                .join("\n")}`
+            : "Hiện mình chưa lưu thông tin ổn định nào về bạn.",
+      });
+    }
+
+    const candidates = detectMemoryCandidates(message);
+    const results = [];
+
+    for (const candidate of candidates) {
+      results.push(await memoryService.upsertCandidate(req.authUser.uid, candidate));
+    }
+
+    const persisted = results.filter((result) => result.ok);
+
+    return res.json({
+      success: true,
+      action: "remember",
+      handled: isExplicitMemoryCommand(message) && persisted.length > 0,
+      candidates,
+      results,
+      persisted,
+      reply:
+        persisted.length > 0
+          ? `Đã ghi nhớ: ${persisted.map((result) => result.memory.summary).join("; ")}`
+          : "",
+    });
+  } catch (error) {
+    console.error("Memory extraction error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: error?.message || "Could not extract memory.",
+    });
+  }
+});
+
+app.post("/api/context/build", requireFirebaseRequest, async (req, res) => {
+  try {
+    const { contextBuilder } = createMemoryRuntime();
+    const context = await contextBuilder.buildUserContext({
+      userId: req.authUser.uid,
+      message: req.body?.message || "",
+      conversationId: req.body?.conversationId || "",
+    });
+
+    return res.json({
+      success: true,
+      context,
+    });
+  } catch (error) {
+    console.error("Context build error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: error?.message || "Could not build context.",
+    });
+  }
+});
+
+async function loadUserDocumentsForRetrieval(userId, documentIds = []) {
+  const db = getAdminFirestore();
+  const allowedDocumentIds = new Set((documentIds || []).filter(Boolean));
+
+  if (allowedDocumentIds.size > 0) {
+    const snapshots = await Promise.all(
+      [...allowedDocumentIds].slice(0, 10).map(async (documentId) => {
+        const snapshot = await db.collection("documents").doc(documentId).get();
+        return snapshot.exists ? { id: snapshot.id, ...snapshot.data() } : null;
+      })
+    );
+
+    return snapshots.filter(
+      (document) => document && document.userId === userId
+    );
+  }
+
+  const snapshot = await db
+    .collection("documents")
+    .where("userId", "==", userId)
+    .limit(20)
+    .get();
+
+  return snapshot.docs.map((doc) => ({
+    id: doc.id,
+    ...doc.data(),
+  }));
+}
+
+async function reindexUserDocument({ userId, documentId }) {
+  const db = getAdminFirestore();
+  const documentSnapshot = await db.collection("documents").doc(documentId).get();
+
+  if (!documentSnapshot.exists) {
+    const error = new Error("Document not found.");
+    error.statusCode = 404;
+    throw error;
+  }
+
+  const document = {
+    id: documentSnapshot.id,
+    ...documentSnapshot.data(),
+  };
+
+  if (document.userId !== userId) {
+    const error = new Error("Document does not belong to this user.");
+    error.statusCode = 403;
+    throw error;
+  }
+
+  const provider = createEmbeddingProvider();
+  const vectorStore = createVectorStore({ db });
+  const embeddingStatus = getEmbeddingProviderStatus(provider);
+  const vectorStoreStatus = getVectorStoreStatus(vectorStore);
+  const currentSourceHash =
+    document.documentMetadata?.sourceHash ||
+    document.sourceHash ||
+    "";
+  const currentIndex = document.semanticIndex || {};
+  const currentChunkCount = Array.isArray(document.documentChunks)
+    ? document.documentChunks.length
+    : 0;
+
+  if (
+    currentIndex.status === "ready" &&
+    currentIndex.sourceHash === currentSourceHash &&
+    currentIndex.embeddingVersion === embeddingStatus.version &&
+    currentIndex.indexVersion === vectorStoreStatus.indexVersion &&
+    Number(currentIndex.indexedCount || 0) === currentChunkCount &&
+    currentChunkCount > 0
+  ) {
+    return {
+      ok: true,
+      status: "skipped_current",
+      indexedCount: currentIndex.indexedCount,
+      retrievalMode: currentIndex.retrievalMode || provider.getMode(),
+      semanticIndex: currentIndex,
+    };
+  }
+
+  const baseChunks = Array.isArray(document.documentChunks) && document.documentChunks.length > 0
+    ? document.documentChunks
+    : chunkDocument({
+        text:
+          document.documentText ||
+          document.text ||
+          document.fullText ||
+          document.textPreview ||
+          "",
+        fileName: document.fileName || "",
+        documentType:
+          document.documentClassification?.documentType ||
+          document.documentType ||
+          "unknown",
+        sourceHash:
+          document.documentMetadata?.sourceHash ||
+          document.sourceHash ||
+          "",
+      });
+
+  if (!baseChunks.length) {
+    await documentSnapshot.ref.set(
+      {
+        semanticIndex: {
+          status: "no_chunks",
+          retrievalMode: "unavailable",
+          indexedAt: new Date().toISOString(),
+        },
+      },
+      { merge: true }
+    );
+
+    return {
+      ok: false,
+      status: "no_chunks",
+      indexedCount: 0,
+      retrievalMode: "unavailable",
+      embedding: getEmbeddingProviderStatus(provider),
+    };
+  }
+
+  const embeddedChunks = await embedChunksWithProvider(baseChunks, provider);
+  const upsertResult = await vectorStore.upsertChunks({
+    userId,
+    documentId,
+    chunks: embeddedChunks,
+    documentMetadata: {
+      ...(document.documentMetadata || {}),
+      fileName: document.fileName || document.documentMetadata?.fileName || "",
+      documentType:
+        document.documentClassification?.documentType ||
+        document.documentType ||
+        document.documentMetadata?.documentType ||
+        "",
+      sourceHash:
+        document.documentMetadata?.sourceHash ||
+        document.sourceHash ||
+        "",
+    },
+  });
+  const semanticIndex = {
+    status: provider.isSemantic() ? "ready" : "degraded_lexical",
+    retrievalMode: provider.getMode(),
+    indexedAt: new Date().toISOString(),
+    indexedCount: upsertResult.indexedCount,
+    indexVersion: upsertResult.indexVersion,
+    searchMode: upsertResult.searchMode || vectorStoreStatus.searchMode,
+    sourceHash: currentSourceHash,
+    embeddingProvider: embeddingStatus.provider,
+    embeddingModel: embeddingStatus.model,
+    embeddingVersion: embeddingStatus.version,
+    embeddingDimensions: embeddingStatus.dimensions,
+  };
+
+  await documentSnapshot.ref.set(
+    {
+      semanticIndex,
+      processingVersion: provider.isSemantic()
+        ? "p3.2-real-semantic-v1"
+        : document.processingVersion || "p3-semantic-rag-v1",
+    },
+    { merge: true }
+  );
+
+  return {
+    ok: true,
+    status: semanticIndex.status,
+    indexedCount: upsertResult.indexedCount,
+    retrievalMode: semanticIndex.retrievalMode,
+    semanticIndex,
+  };
+}
+
+app.post("/api/documents/search", requireFirebaseRequest, async (req, res) => {
+  try {
+    const query = String(req.body?.query || "").trim();
+
+    if (!query) {
+      return res.status(400).json({
+        success: false,
+        message: "Missing search query.",
+        errorKind: "query-missing",
+      });
+    }
+
+    const documentIds = Array.isArray(req.body?.documentIds)
+      ? req.body.documentIds
+      : [];
+    const documents = await loadUserDocumentsForRetrieval(
+      req.authUser.uid,
+      documentIds
+    );
+    const retrieval = await retrieveRelevantChunks({
+      userId: req.authUser.uid,
+      query,
+      documents,
+      documentIds,
+      topK: req.body?.topK || 6,
+    });
+
+    return res.json({
+      success: true,
+      retrieval,
+      citations: retrieval.citations,
+      chunks: retrieval.chunks,
+    });
+  } catch (error) {
+    console.error("Document search error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: error?.message || "Could not search documents.",
+      errorKind: "document-search-failed",
+    });
+  }
+});
+
+app.post("/api/documents/answer", requireFirebaseRequest, async (req, res) => {
+  try {
+    const query = String(req.body?.query || "").trim();
+
+    if (!query) {
+      return res.status(400).json({
+        success: false,
+        message: "Missing question.",
+        errorKind: "query-missing",
+      });
+    }
+
+    const documentIds = Array.isArray(req.body?.documentIds)
+      ? req.body.documentIds
+      : [];
+    const documents = await loadUserDocumentsForRetrieval(
+      req.authUser.uid,
+      documentIds
+    );
+    const retrieval = await retrieveRelevantChunks({
+      userId: req.authUser.uid,
+      query,
+      documents,
+      documentIds,
+      topK: req.body?.topK || 6,
+    });
+    const grounded = buildGroundedAnswer({ query, retrieval });
+
+    return res.json({
+      success: true,
+      ...grounded,
+      retrieval,
+    });
+  } catch (error) {
+    console.error("Document answer error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: error?.message || "Could not answer from documents.",
+      errorKind: "document-answer-failed",
+    });
+  }
+});
+
+app.post("/api/documents/reindex", requireFirebaseRequest, async (req, res) => {
+  try {
+    const documentId = String(req.body?.documentId || "").trim();
+
+    if (!documentId) {
+      return res.status(400).json({
+        success: false,
+        message: "Missing documentId.",
+        errorKind: "document-id-missing",
+      });
+    }
+
+    const result = await reindexUserDocument({
+      userId: req.authUser.uid,
+      documentId,
+    });
+
+    return res.json({
+      success: true,
+      ...result,
+    });
+  } catch (error) {
+    console.error("Document reindex error:", error);
+
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      message: error?.message || "Could not reindex document.",
+      errorKind: "document-reindex-failed",
+    });
+  }
+});
+
 app.post(
   "/api/analyze-document",
+  requireFirebaseRequest,
   upload.single("file"),
   async (req, res) => {
     try {
@@ -1678,10 +2297,26 @@ app.post(
       const dataInsights = await extractSpreadsheetDataInsights(req.file);
       let analysis;
 
-      try {
-        analysis = await analyzeWithAiService(req.file, text, dataInsights);
-      } catch (error) {
-        analysis = createFallbackAnalysis(req.file, text, error, dataInsights);
+      if (req.query.mode === "extract") {
+        analysis = createFallbackAnalysis(
+          req.file,
+          text,
+          "AI analysis deferred until the user asks a question.",
+          dataInsights
+        );
+      } else {
+        try {
+          analysis = await analyzeWithAiService(req.file, text, dataInsights, extractBearerToken(req));
+        } catch (error) {
+          if (error.status === 401 || error.status === 403) {
+            return res.status(error.status).json({
+              success: false,
+              message: "AI service rejected authentication. Please sign in again or check the Firebase project configuration.",
+              errorKind: "ai-auth-rejected",
+            });
+          }
+          analysis = createFallbackAnalysis(req.file, text, error, dataInsights);
+        }
       }
 
       console.log("File:", req.file.originalname);

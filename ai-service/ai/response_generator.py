@@ -19,3 +19,34 @@ def build_ielts_response(plan: dict, validation: dict, execution_result: dict) -
 
     return "\n".join(lines)
 
+
+def build_planner_response(plan: dict, validation: dict, execution_result: dict) -> str:
+    events = plan.get("events") or []
+    feasibility = plan.get("feasibility") or {}
+    goal = plan.get("goal") or "muc tieu nay"
+    domain = plan.get("domain") or "work"
+    score = feasibility.get("feasibilityScore")
+    risk = feasibility.get("deadlineRisk") or "MEDIUM"
+    validated_text = "khong co xung dot cung" if validation.get("valid") else "co xung dot can chinh lai"
+
+    lines = [
+        f"Minh da lap ban nhap ke hoach cho {goal} ({domain}) gom {len(events)} lich/task.",
+        f"Ke hoach da duoc kiem tra: {validated_text}.",
+        f"Do kha thi: {score} - rui ro deadline: {risk}.",
+    ]
+
+    if feasibility.get("requiredMinutes") and feasibility.get("availableMinutes"):
+        lines.append(
+            f"Uoc tinh: can {feasibility.get('requiredMinutes')} phut, kha dung khoang {feasibility.get('availableMinutes')} phut."
+        )
+
+    if execution_result.get("mode") == "draft_pending_confirmation":
+        lines.append(
+            "Minh moi tao ban nhap, chua ghi truc tiep vao Calendar/Task. Ban co the xem, sua va xac nhan truoc khi luu."
+        )
+
+    warnings = plan.get("warnings") or []
+    if warnings:
+        lines.append("Luu y: " + str(warnings[0].get("message") or warnings[0]))
+
+    return "\n".join(lines)

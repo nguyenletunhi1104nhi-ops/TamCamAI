@@ -9,16 +9,23 @@ from typing import Any
 
 import google.generativeai as genai
 from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from ai.orchestrator import orchestrate_chat
+from ai.calendar_draft import parse_explicit_calendar_slot
+from ai.skill_catalog import (
+    annotate_response_with_skills,
+    get_skill_catalog,
+    select_skills,
+)
 from agents.data_analysis_agent import run_data_analysis_agent
 from services.task_scoring import (
     rank_tasks,
     explain_task_score,
 )
+from services.firebase_auth import require_firebase_user
 
 load_dotenv()
 
@@ -40,9 +47,12 @@ GROQ_FALLBACK_MODELS = [
     ).split(",")
     if model.strip()
 ]
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o")
+OPENAI_REASONING_MODEL = os.getenv("OPENAI_REASONING_MODEL", "").strip()
 AI_PROVIDER = os.getenv(
     "AI_PROVIDER",
-    "groq" if GROQ_API_KEY else "gemini",
+    "openai" if OPENAI_API_KEY else "groq" if GROQ_API_KEY else "gemini",
 ).lower().strip()
 CLIENT_ORIGINS = [
     origin.strip()
@@ -160,7 +170,89 @@ class GroqRoutedChatModel:
         return response
 
 
+class OpenAIChatModel:
+    def __init__(self, api_key: str, model: str):
+        self.api_key = api_key
+        self.model = model
+        self.last_used_model = model
+        self.endpoint = "https://api.openai.com/v1/chat/completions"
+
+    def generate_content_with_model(self, prompt: str, model: str):
+        payload = {
+            "model": model,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": prompt,
+                }
+            ],
+            "temperature": 0.2,
+            "max_tokens": 2048,
+        }
+        request = urllib.request.Request(
+            self.endpoint,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {self.api_key}",
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "User-Agent": "TamCamAI-Web/1.0 (+https://tamcam---ai.web.app)",
+            },
+            method="POST",
+        )
+
+        try:
+            with urllib.request.urlopen(request, timeout=90) as response:
+                data = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as error:
+            error_body = error.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"OpenAI HTTP {error.code}: {error_body}") from error
+
+        choices = data.get("choices") or []
+        if not choices:
+            raise RuntimeError("OpenAI returned no choices")
+
+        content = choices[0].get("message", {}).get("content") or ""
+        self.last_used_model = model
+        return AITextResponse(str(content).strip())
+
+    def generate_content(self, prompt: str):
+        return self.generate_content_with_model(prompt, self.model)
+
+
+class OpenAIRoutedChatModel:
+    def __init__(self, base_model: OpenAIChatModel, preferred_models=None):
+        self.base_model = base_model
+        self.preferred_models = preferred_models or []
+        self.last_used_model = getattr(base_model, "last_used_model", base_model.model)
+
+    def generate_content(self, prompt: str):
+        errors = []
+        model_chain = []
+
+        for model in [*self.preferred_models, self.base_model.model]:
+            if model and model not in model_chain:
+                model_chain.append(model)
+
+        for model in model_chain:
+            try:
+                response = self.base_model.generate_content_with_model(prompt, model)
+                self.last_used_model = self.base_model.last_used_model
+                return response
+            except Exception as error:
+                errors.append(f"{model}: {error}")
+
+        raise RuntimeError("All OpenAI models failed: " + " | ".join(errors))
+
+
 def create_ai_model():
+    if AI_PROVIDER == "openai":
+        if not OPENAI_API_KEY:
+            print("OPENAI_API_KEY is not configured. AI calls will use local fallback.")
+            return None
+
+        return OpenAIChatModel(OPENAI_API_KEY, OPENAI_MODEL)
+
     if AI_PROVIDER == "groq":
         if not GROQ_API_KEY:
             print("GROQ_API_KEY is not configured. AI calls will use local fallback.")
@@ -185,14 +277,29 @@ groq_fallback_model = (
 
 
 def get_active_model_name():
+    if AI_PROVIDER == "openai" and gemini_model is not None:
+        return getattr(gemini_model, "last_used_model", OPENAI_MODEL)
+
     if AI_PROVIDER == "groq" and gemini_model is not None:
         return getattr(gemini_model, "last_used_model", GROQ_MODEL)
 
-    return GROQ_MODEL if AI_PROVIDER == "groq" else GEMINI_CHAT_MODEL
+    if AI_PROVIDER == "groq":
+        return GROQ_MODEL
+
+    if AI_PROVIDER == "openai":
+        return OPENAI_MODEL
+
+    return GEMINI_CHAT_MODEL
 
 
 def is_active_key_configured():
-    return bool(GROQ_API_KEY) if AI_PROVIDER == "groq" else bool(GEMINI_API_KEY)
+    if AI_PROVIDER == "openai":
+        return bool(OPENAI_API_KEY)
+
+    if AI_PROVIDER == "groq":
+        return bool(GROQ_API_KEY)
+
+    return bool(GEMINI_API_KEY)
 
 
 def is_complex_chat_request(message: str, relevant_context=None):
@@ -220,6 +327,16 @@ def is_complex_chat_request(message: str, relevant_context=None):
 
 
 def get_chat_generation_model(message: str, relevant_context=None):
+    if AI_PROVIDER == "openai" and gemini_model is not None:
+        if is_complex_chat_request(message, relevant_context) and OPENAI_REASONING_MODEL:
+            return (
+                OpenAIRoutedChatModel(gemini_model, [OPENAI_REASONING_MODEL]),
+                "openai",
+                OPENAI_REASONING_MODEL,
+            )
+
+        return gemini_model, "openai", get_active_model_name()
+
     if AI_PROVIDER == "gemini" and GEMINI_API_KEY:
         model_name = (
             GEMINI_REASONING_MODEL
@@ -283,10 +400,13 @@ class ChatRequest(BaseModel):
     documents: list[dict[str, Any]] = []
     history: list[dict[str, Any]] = []
     relevantContext: list[dict[str, Any]] = []
+    retrievalStatus: dict[str, Any] | None = None
     feedbackMemory: str = ""
     qLearningPolicy: str = ""
     conversationSummary: dict[str, Any] | str | None = None
     userProfile: dict[str, Any] = {}
+    contextBundle: dict[str, Any] | None = None
+    persistentMemory: list[dict[str, Any]] = []
 
 
 class DocumentAnalysisRequest(BaseModel):
@@ -786,7 +906,10 @@ def suggest_task_schedule(message: str):
 
 def build_recurring_reminder_from_message(original_message: str):
     normalized = normalize_question_text(original_message)
-    if not any(term in normalized for term in ["moi ngay", "hang ngay", "lap lai"]):
+    if not any(
+        term in normalized
+        for term in ["moi ngay", "hang ngay", "lap lai", "moi sang", "moi toi", "moi buoi sang"]
+    ):
         return None
 
     task_time = extract_task_time(original_message)
@@ -885,6 +1008,14 @@ def build_recurring_reminder_from_message(original_message: str):
             "repeat": "daily",
         },
     }
+
+
+def annotate_calendar_response(response: dict, original_message: str) -> dict:
+    selected_skills = select_skills(
+        {"normalizedMessage": normalize_question_text(original_message)},
+        {"primaryIntent": "CREATE_CALENDAR_EVENTS", "secondaryIntents": []},
+    )
+    return annotate_response_with_skills(response, selected_skills)
 
 
 def is_employee_birthday_reminder_request(original_message: str):
@@ -2186,6 +2317,10 @@ def build_relevant_context(relevant_context):
             continue
 
         file_name = str(item.get("fileName") or "Tài liệu").strip()
+        citation_id = str(item.get("citationId") or f"S{index}").strip()
+        heading = str(item.get("heading") or "").strip()
+        page = item.get("page")
+        line_start = item.get("lineStart")
         text = str(item.get("text") or item.get("content") or "").replace("\n", " ").strip()
         score = item.get("score")
 
@@ -2193,7 +2328,17 @@ def build_relevant_context(relevant_context):
             continue
 
         score_text = f" | score: {score}" if score is not None else ""
-        lines.append(f"{index}. {file_name}{score_text}: {text[:1400]}")
+        location_parts = []
+        if heading:
+            location_parts.append(f"mục: {heading[:80]}")
+        if page:
+            location_parts.append(f"trang: {page}")
+        if line_start:
+            location_parts.append(f"dòng: {line_start}")
+        location_text = f" | {'; '.join(location_parts)}" if location_parts else ""
+        lines.append(
+            f"[{citation_id}] {file_name}{location_text}{score_text}: {text[:1400]}"
+        )
 
     return "\n".join(lines) or "Chưa có đoạn tài liệu liên quan được truy hồi."
 
@@ -2299,6 +2444,7 @@ def build_document_qa_prompt_rules():
     return """
 DOCUMENT QA / RAG V2 RULES:
 - Nếu người dùng hỏi về tài liệu, chỉ trả lời dựa trên ĐOẠN TÀI LIỆU LIÊN QUAN ĐƯỢC TRUY HỒI.
+- Khi dùng thông tin từ tài liệu, gắn mã nguồn dạng [S1], [S2] đúng với evidence.
 - Trả lời trực tiếp câu hỏi trước, không liệt kê evidence máy móc.
 - Tổng hợp nhiều evidence nếu câu hỏi cần nhiều ý.
 - Không thêm fact ngoài evidence.
@@ -2399,10 +2545,13 @@ def build_chat_context(
     documents,
     history=None,
     relevant_context=None,
+    retrieval_status=None,
     feedback_memory="",
     q_learning_policy="",
     conversation_summary=None,
     user_profile=None,
+    persistent_memory=None,
+    context_bundle=None,
 ):
     incomplete_tasks = [
         task
@@ -2489,12 +2638,29 @@ def build_chat_context(
             safe_user_profile,
             ensure_ascii=False,
         )
+    memory_lines = []
+    memory_items = persistent_memory or []
+    if not memory_items and isinstance(context_bundle, dict):
+        memory_items = (context_bundle.get("userMemoryContext") or {}).get("memories") or []
+    for index, memory in enumerate(memory_items[:8], start=1):
+        memory_lines.append(
+            (
+                f"{index}. [{memory.get('type', 'fact')}] "
+                f"{memory.get('summary', '')} "
+                f"(nguồn: {memory.get('source', 'unknown')}, "
+                f"tin cậy: {memory.get('confidence', 0)})"
+            )
+        )
 
     return {
         "task_summary": "\n".join(task_lines) or "Chưa có task đang làm.",
         "document_summary": "\n".join(document_lines) or "Chưa có tài liệu đã lưu.",
         "history_summary": build_history_context(history or []),
         "relevant_context": build_relevant_context(relevant_context or []),
+        "retrieval_status": json.dumps(
+            retrieval_status or {"retrievalMode": "unavailable"},
+            ensure_ascii=False,
+        ),
         "conversation_summary": str(safe_conversation_summary or "").strip()[:2200]
         or "Chưa có tóm tắt hội thoại.",
         "user_profile": str(safe_user_profile or "").strip()[:1200]
@@ -2503,6 +2669,8 @@ def build_chat_context(
         or "Chưa có phản hồi huấn luyện từ người dùng.",
         "q_learning_policy": str(q_learning_policy or "").strip()[:1200]
         or "Chưa có Q-learning policy cho lượt chat này.",
+        "persistent_memory": "\n".join(memory_lines)
+        or "Chưa có trí nhớ dài hạn đã xác thực.",
         "total_tasks": len(tasks),
         "incomplete_tasks": len(incomplete_tasks),
     }
@@ -3293,6 +3461,209 @@ def normalize_document_analysis_result(result):
     }
 
 
+def _split_document_sentences(text: str) -> list[str]:
+    normalized = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not normalized:
+        return []
+
+    return [
+        sentence.strip(" -•\t\r\n")
+        for sentence in re.split(r"(?<=[.!?。])\s+|\n+", normalized)
+        if sentence.strip(" -•\t\r\n")
+    ]
+
+
+def _summarize_document_locally(text: str) -> str:
+    sentences = _split_document_sentences(text)
+    if sentences:
+        return " ".join(sentences[:3])[:900].strip()
+
+    return str(text or "").strip()[:900]
+
+
+def _infer_local_document_type(text: str, file_name: str = "") -> str:
+    normalized = normalize_question_text(f"{file_name}\n{text[:4000]}")
+
+    if any(
+        term in normalized
+        for term in ["xlsx", "xls", "csv", "excel", "spreadsheet", "sheet", "bang du lieu", "cot du lieu"]
+    ):
+        return "SPREADSHEET_DATA"
+    if any(term in normalized for term in ["bai tap", "de cuong", "on tap", "cau hoi", "dap an"]):
+        return "STUDY_EXERCISE_DOCUMENT"
+    if any(term in normalized for term in ["slide", "thuyet trinh", "presentation", "trinh bay"]):
+        return "PRESENTATION_DOCUMENT"
+    if any(term in normalized for term in ["bien ban hop", "cuoc hop", "meeting minutes", "action item"]):
+        return "MEETING_MINUTES_DOCUMENT"
+    if any(term in normalized for term in ["du an", "milestone", "timeline", "deliverable"]):
+        return "PROJECT_PLAN_DOCUMENT"
+    if any(term in normalized for term in ["hoa don", "chi phi", "cong no", "thanh toan", "doanh thu"]):
+        return "FINANCE_DOCUMENT"
+    if any(term in normalized for term in ["nhan su", "ung vien", "nhan vien", "cham cong", "luong"]):
+        return "HR_DOCUMENT"
+    if any(term in normalized for term in ["hop dong", "chinh sach", "quy dinh", "dieu khoan"]):
+        return "POLICY_OR_CONTRACT_DOCUMENT"
+    if any(term in normalized for term in ["quy trinh", "huong dan", "tham khao", "ly thuyet"]):
+        return "REFERENCE_PROCESS_DOCUMENT"
+
+    return "GENERAL_DOCUMENT"
+
+
+def _local_document_purpose(document_type: str) -> str:
+    purposes = {
+        "SPREADSHEET_DATA": "Bảng dữ liệu cần đọc cấu trúc, tổng hợp insight và kiểm tra điểm đáng chú ý.",
+        "STUDY_EXERCISE_DOCUMENT": "Tài liệu học tập/bài tập cần đọc hiểu, ôn tập hoặc làm bài theo yêu cầu.",
+        "PRESENTATION_DOCUMENT": "Tài liệu liên quan đến trình bày/thuyết trình.",
+        "MEETING_MINUTES_DOCUMENT": "Biên bản hoặc nội dung họp cần kiểm tra quyết định, người phụ trách và việc theo dõi.",
+        "PROJECT_PLAN_DOCUMENT": "Kế hoạch dự án cần theo dõi mốc, đầu việc và kết quả bàn giao.",
+        "FINANCE_DOCUMENT": "Tài liệu tài chính cần kiểm tra số liệu, chi phí, thanh toán hoặc doanh thu.",
+        "HR_DOCUMENT": "Tài liệu nhân sự cần kiểm tra thông tin nhân viên, ứng viên hoặc lịch nhắc liên quan.",
+        "POLICY_OR_CONTRACT_DOCUMENT": "Tài liệu chính sách/hợp đồng cần đọc điều khoản, phạm vi và mốc hiệu lực.",
+        "REFERENCE_PROCESS_DOCUMENT": "Tài liệu tham khảo hoặc quy trình, chủ yếu dùng để đọc hiểu và tra cứu.",
+        "GENERAL_DOCUMENT": "Tài liệu tổng quát, hiện chưa có hành động bắt buộc rõ ràng.",
+    }
+    return purposes.get(document_type, purposes["GENERAL_DOCUMENT"])
+
+
+def _extract_local_document_tasks(text: str) -> list[dict[str, Any]]:
+    task_candidates = []
+    actionable_markers = [
+        "cần",
+        "can",
+        "phải",
+        "phai",
+        "hãy",
+        "hay",
+        "yêu cầu",
+        "yeu cau",
+        "deadline",
+        "hạn",
+        "han",
+        "nộp",
+        "nop",
+        "gửi",
+        "gui",
+        "chuẩn bị",
+        "chuan bi",
+        "kiểm tra",
+        "kiem tra",
+        "rà soát",
+        "ra soat",
+        "thanh toán",
+        "thanh toan",
+    ]
+
+    for sentence in _split_document_sentences(text)[:80]:
+        normalized = normalize_question_text(sentence)
+        if not any(marker in normalized for marker in actionable_markers):
+            continue
+
+        title = sentence
+        for prefix in ["cần", "can", "phải", "phai", "hãy", "hay", "yêu cầu", "yeu cau"]:
+            if normalized.startswith(prefix):
+                title = re.sub(rf"^\s*{prefix}\s+", "", sentence, flags=re.IGNORECASE)
+                break
+
+        task_candidates.append(
+            {
+                "title": title,
+                "description": sentence,
+                "category": "Work",
+                "type": "Task",
+                "domain": "Document",
+                "difficulty": "Trung bình",
+                "necessity": "Trung bình",
+                "priority": "Trung bình",
+                "startDate": "",
+                "deadline": "",
+                "startTime": "",
+                "endTime": "",
+                "estimate": "Chọn thời gian",
+                "reminder": "Không nhắc",
+                "assignee": "Tôi",
+                "status": "To do",
+                "completed": False,
+                "suggestedSteps": [
+                    "Đọc lại đoạn yêu cầu trong tài liệu.",
+                    "Xác nhận phạm vi và dữ liệu cần xử lý.",
+                    "Hoàn thành và kiểm tra kết quả.",
+                ],
+            }
+        )
+
+    normalized_tasks = []
+    seen_titles = set()
+    for index, task in enumerate(task_candidates[:8], start=1):
+        normalized_task = normalize_document_task(task, index)
+        if not normalized_task:
+            continue
+        dedupe_key = normalize_question_text(normalized_task["title"])
+        if dedupe_key in seen_titles:
+            continue
+        seen_titles.add(dedupe_key)
+        normalized_tasks.append(normalized_task)
+
+    return normalized_tasks
+
+
+def build_document_analysis_fallback(
+    *,
+    text: str,
+    file_name: str = "",
+    data_insights: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    data_agent_result = run_data_analysis_agent(
+        data_insights=data_insights,
+        file_name=file_name,
+        document_text=text,
+        gemini_model=None,
+    )
+    if data_agent_result:
+        return normalize_document_analysis_result(
+            {
+                "success": True,
+                "documentType": "SPREADSHEET_DATA",
+                "documentPurpose": "Bảng dữ liệu được phân tích bằng Data Analysis Agent dự phòng.",
+                "isActionable": False,
+                "documentSummary": data_agent_result.get("summary") or "",
+                "tasks": [],
+                "dataAnalysis": data_agent_result.get("dataAnalysis"),
+                "summary": data_agent_result.get("summary") or "",
+                "insights": data_agent_result.get("insights") or [],
+                "anomalies": data_agent_result.get("anomalies") or [],
+                "predictions": data_agent_result.get("predictions") or [],
+                "chartSuggestions": data_agent_result.get("chartSuggestions") or [],
+                "recommendedActions": data_agent_result.get("recommendedActions") or [],
+                "suggestedTasks": data_agent_result.get("suggestedTasks") or [],
+            }
+        )
+
+    document_type = _infer_local_document_type(text, file_name)
+    tasks = _extract_local_document_tasks(text)
+    is_reference_only = document_type in {
+        "REFERENCE_PROCESS_DOCUMENT",
+        "GENERAL_DOCUMENT",
+    }
+
+    return normalize_document_analysis_result(
+        {
+            "success": True,
+            "documentType": document_type,
+            "documentPurpose": _local_document_purpose(document_type),
+            "isActionable": bool(tasks) and not is_reference_only,
+            "documentSummary": _summarize_document_locally(text),
+            "tasks": [] if is_reference_only else tasks,
+            "summary": "",
+            "insights": [],
+            "anomalies": [],
+            "predictions": [],
+            "chartSuggestions": [],
+            "recommendedActions": [],
+            "suggestedTasks": [],
+        }
+    )
+
+
 def parse_structured_chat_response(raw_text):
     try:
         data = json.loads(clean_gemini_json_text(raw_text))
@@ -3376,10 +3747,13 @@ def ask_gemini_work_assistant(
     documents,
     history=None,
     relevant_context=None,
+    retrieval_status=None,
     feedback_memory="",
     q_learning_policy="",
     conversation_summary=None,
     user_profile=None,
+    persistent_memory=None,
+    context_bundle=None,
     conversation_id="",
     user_id="",
 ):
@@ -3388,10 +3762,13 @@ def ask_gemini_work_assistant(
         documents,
         history,
         relevant_context,
+        retrieval_status,
         feedback_memory,
         q_learning_policy,
         conversation_summary,
         user_profile,
+        persistent_memory,
+        context_bundle,
     )
     now = datetime.now()
     current_time = now.strftime("%A, %d/%m/%Y %H:%M")
@@ -3406,6 +3783,7 @@ SMART CHAT MODE:
 - Nếu câu hỏi ngắn nhưng có context trước đó, hiểu đó là câu hỏi nối tiếp.
 - Nếu người dùng hỏi kiến thức chung, giải thích rõ ràng như đang dạy một người thật: định nghĩa, bản chất, ví dụ, ứng dụng.
 - Nếu người dùng hỏi về file/dữ liệu, bám sát evidence/context; không đoán bừa.
+- Nếu TRẠNG THÁI TRUY HỒI là unavailable/degraded_lexical hoặc evidenceSufficient=false, phải nói rõ mức chắc chắn thấp hơn. Không trình bày suy đoán như sự thật trong tài liệu.
 - Nếu người dùng muốn hành động trong app, phân biệt:
   1. Trả lời/chỉ giải thích.
   2. Đề xuất task nháp.
@@ -3561,6 +3939,9 @@ CONVERSATION_SUMMARY:
 USER_PROFILE:
 {context["user_profile"]}
 
+PERSISTENT_MEMORY ĐÃ XÁC THỰC:
+{context["persistent_memory"]}
+
 TASK HIỆN CÓ:
 {context["task_summary"]}
 
@@ -3569,6 +3950,9 @@ TÀI LIỆU ĐÃ UPLOAD:
 
 ĐOẠN TÀI LIỆU LIÊN QUAN ĐƯỢC TRUY HỒI:
 {context["relevant_context"]}
+
+TRẠNG THÁI TRUY HỒI:
+{context["retrieval_status"]}
 
     NGƯỜI DÙNG HỎI:
 {message}
@@ -3593,13 +3977,13 @@ TÀI LIỆU ĐÃ UPLOAD:
             else:
                 raise
 
-        if used_provider == "groq" and hasattr(generation_model, "last_used_model"):
+        if used_provider in {"groq", "openai"} and hasattr(generation_model, "last_used_model"):
             used_model = generation_model.last_used_model
 
         reply = (response.text or "").strip()
 
         if not reply:
-            raise ValueError("Gemini returned an empty reply")
+            raise ValueError("AI provider returned an empty reply")
 
         structured_reply = parse_structured_chat_response(reply)
         unsupported_facts = answer_has_unsupported_critical_facts(
@@ -3890,13 +4274,24 @@ def home():
         "geminiReasoningModel": GEMINI_REASONING_MODEL,
         "groqModel": GROQ_MODEL,
         "groqReasoningModel": GROQ_REASONING_MODEL,
+        "openaiModel": OPENAI_MODEL,
+        "openaiReasoningModel": OPENAI_REASONING_MODEL,
         "keyConfigured": is_active_key_configured(),
         "geminiKeyConfigured": bool(GEMINI_API_KEY),
         "groqKeyConfigured": bool(GROQ_API_KEY),
+        "openaiKeyConfigured": bool(OPENAI_API_KEY),
     }
 
 
-@app.get("/health")
+@app.get("/skills", dependencies=[Depends(require_firebase_user)])
+def skills():
+    return {
+        "success": True,
+        "skills": get_skill_catalog(),
+    }
+
+
+@app.get("/health", dependencies=[Depends(require_firebase_user)])
 def health(
     probe: str = "",
 ):
@@ -3904,9 +4299,17 @@ def health(
         "ok": bool(is_active_key_configured() and gemini_model),
         "provider": AI_PROVIDER,
         "model": get_active_model_name(),
-        "chatModel": GEMINI_CHAT_MODEL if AI_PROVIDER != "groq" else GROQ_MODEL,
+        "chatModel": (
+            OPENAI_MODEL
+            if AI_PROVIDER == "openai"
+            else GROQ_MODEL
+            if AI_PROVIDER == "groq"
+            else GEMINI_CHAT_MODEL
+        ),
         "reasoningModel": (
-            GROQ_REASONING_MODEL
+            OPENAI_REASONING_MODEL
+            if AI_PROVIDER == "openai"
+            else GROQ_REASONING_MODEL
             if AI_PROVIDER == "groq"
             else GEMINI_REASONING_MODEL
         ),
@@ -3922,13 +4325,15 @@ def health(
                 "ok": False,
                 "probe": "not-run",
                 "message": (
-                    "GROQ_API_KEY is missing."
+                    "OPENAI_API_KEY is missing."
+                    if AI_PROVIDER == "openai"
+                    else "GROQ_API_KEY is missing."
                     if AI_PROVIDER == "groq"
                     else "GEMINI_API_KEY is missing."
                 ),
             }
         )
-    elif probe in ("gemini", "groq", "ai"):
+    elif probe in ("gemini", "groq", "openai", "ai"):
         try:
             response = gemini_model.generate_content(
                 "Reply with exactly: OK"
@@ -3969,15 +4374,19 @@ def health(
         "geminiReasoningModel": GEMINI_REASONING_MODEL,
         "groqModel": GROQ_MODEL,
         "groqReasoningModel": GROQ_REASONING_MODEL,
+        "openaiModel": OPENAI_MODEL,
+        "openaiReasoningModel": OPENAI_REASONING_MODEL,
         "ai": ai_status,
         "gemini": ai_status,
         "groq": ai_status,
+        "openai": ai_status,
     }
 
 
 @app.post(
     "/analyze-document",
     response_model=DocumentAnalysisResponse,
+    dependencies=[Depends(require_firebase_user)],
 )
 def analyze_document(
     request: DocumentAnalysisRequest,
@@ -4084,6 +4493,8 @@ JSON bắt buộc theo cấu trúc:
 }}
 """
 
+    response_text = ""
+
     try:
         if gemini_model is None:
             raise RuntimeError("Gemini model is not configured")
@@ -4145,81 +4556,21 @@ JSON bắt buộc theo cấu trúc:
             "Gemini raw response:",
             response_text,
         )
-        data_agent_result = run_data_analysis_agent(
-            data_insights=request.data_insights,
+        return build_document_analysis_fallback(
+            text=text,
             file_name=request.file_name,
-            document_text=text,
-            gemini_model=None,
+            data_insights=request.data_insights,
         )
-        if data_agent_result:
-            return normalize_document_analysis_result(
-                {
-                    "success": True,
-                    "documentType": "SPREADSHEET_DATA",
-                    "documentPurpose": "Bảng dữ liệu được phân tích bằng Data Analysis Agent dự phòng.",
-                    "isActionable": False,
-                    "documentSummary": data_agent_result.get("summary") or "",
-                    "tasks": [],
-                    "dataAnalysis": data_agent_result.get("dataAnalysis"),
-                    "summary": data_agent_result.get("summary") or "",
-                    "insights": data_agent_result.get("insights") or [],
-                    "anomalies": data_agent_result.get("anomalies") or [],
-                    "predictions": data_agent_result.get("predictions") or [],
-                    "chartSuggestions": data_agent_result.get("chartSuggestions") or [],
-                    "recommendedActions": data_agent_result.get("recommendedActions") or [],
-                    "suggestedTasks": data_agent_result.get("suggestedTasks") or [],
-                }
-            )
-        return {
-            "success": False,
-            "documentType": "ERROR",
-            "documentPurpose": (
-                "AI trả về dữ liệu không đúng định dạng"
-            ),
-            "isActionable": False,
-            "documentSummary": "",
-            "tasks": [],
-        }
     except Exception as error:
         print(
             "Gemini document analysis error:",
             error,
         )
-        data_agent_result = run_data_analysis_agent(
-            data_insights=request.data_insights,
+        return build_document_analysis_fallback(
+            text=text,
             file_name=request.file_name,
-            document_text=text,
-            gemini_model=None,
+            data_insights=request.data_insights,
         )
-        if data_agent_result:
-            return normalize_document_analysis_result(
-                {
-                    "success": True,
-                    "documentType": "SPREADSHEET_DATA",
-                    "documentPurpose": "Bảng dữ liệu được phân tích bằng Data Analysis Agent dự phòng.",
-                    "isActionable": False,
-                    "documentSummary": data_agent_result.get("summary") or "",
-                    "tasks": [],
-                    "dataAnalysis": data_agent_result.get("dataAnalysis"),
-                    "summary": data_agent_result.get("summary") or "",
-                    "insights": data_agent_result.get("insights") or [],
-                    "anomalies": data_agent_result.get("anomalies") or [],
-                    "predictions": data_agent_result.get("predictions") or [],
-                    "chartSuggestions": data_agent_result.get("chartSuggestions") or [],
-                    "recommendedActions": data_agent_result.get("recommendedActions") or [],
-                    "suggestedTasks": data_agent_result.get("suggestedTasks") or [],
-                }
-            )
-        return {
-            "success": False,
-            "documentType": "ERROR",
-            "documentPurpose": (
-                "Không thể phân tích tài liệu bằng AI"
-            ),
-            "isActionable": False,
-            "documentSummary": "",
-            "tasks": [],
-        }
 
 
 def build_task_rewrite_context(documents, tasks):
@@ -4259,7 +4610,7 @@ def build_task_rewrite_context(documents, tasks):
     return document_context, nearby_tasks
 
 
-@app.post("/rewrite-task-draft")
+@app.post("/rewrite-task-draft", dependencies=[Depends(require_firebase_user)])
 def rewrite_task_draft(request: TaskRewriteRequest):
     original_task = normalize_document_task(request.taskDraft, 0)
 
@@ -4362,7 +4713,25 @@ TRẢ VỀ JSON:
 
 
 @app.post("/chat")
-def chat(request: ChatRequest):
+def chat(request: ChatRequest, user: dict = Depends(require_firebase_user)):
+    if request.userId and request.userId != user["uid"]:
+        raise HTTPException(status_code=403, detail="userId does not match the authenticated user.")
+    request.userId = user["uid"]
+    explicit_slot = parse_explicit_calendar_slot(request.message)
+    if explicit_slot:
+        if explicit_slot.get("error"):
+            return {"success": True, "intent": "CLARIFY", "requiresClarification": True,
+                    "answer": explicit_slot["error"], "reply": explicit_slot["error"], "suggestedTasks": []}
+        draft = explicit_slot["draft"]
+        action = build_calendar_action_from_tasks([draft], f"explicit-{request.conversationId}")
+        answer = f"Mình đã chuẩn bị lịch nháp ngày {draft['startDate']}, {draft['startTime']}–{draft['endTime']}. Bạn xem và xác nhận trước khi lưu nhé."
+        return annotate_calendar_response({
+            "success": True, "intent": "CREATE_TASK_DRAFT", "answer": answer, "reply": answer,
+            "conversationId": request.conversationId, "requiresConfirmation": True,
+            "status": "pending_confirmation", "suggestedTasks": [draft], "structuredActions": [action],
+            "calendarPlan": {"events": action["payload"]["events"], "timezone": "Asia/Ho_Chi_Minh"},
+            "metadata": {"provider": "local-guard", "model": "explicit-calendar-slot", "userId": user["uid"]},
+        }, request.message)
     message = request.message.lower().strip()
     tasks = request.tasks
     documents = request.documents
@@ -4390,7 +4759,7 @@ def chat(request: ChatRequest):
             **recurring_reminder_reply.get("metadata", {}),
             "userId": request.userId,
         }
-        return recurring_reminder_reply
+        return annotate_calendar_response(recurring_reminder_reply, request.message)
 
     employee_birthday_reply = build_employee_birthday_reminder_reply(
         request.message,
@@ -4399,7 +4768,7 @@ def chat(request: ChatRequest):
         request.userId,
     )
     if employee_birthday_reply:
-        return employee_birthday_reply
+        return annotate_calendar_response(employee_birthday_reply, request.message)
 
     try:
         study_schedule_reply = build_study_schedule_reply(
@@ -4909,10 +5278,13 @@ def chat(request: ChatRequest):
         documents,
         request.history,
         relevant_context,
+        request.retrievalStatus,
         request.feedbackMemory,
         request.qLearningPolicy,
         request.conversationSummary,
         request.userProfile,
+        request.persistentMemory,
+        request.contextBundle,
         request.conversationId,
         request.userId,
     )

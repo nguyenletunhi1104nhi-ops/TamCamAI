@@ -19,6 +19,9 @@ async function fetchJson(name, url) {
 
   try {
     const response = await fetch(url, {
+      headers: name !== "Node / Express" && process.env.FIREBASE_ID_TOKEN
+        ? { Authorization: `Bearer ${process.env.FIREBASE_ID_TOKEN}` }
+        : {},
       cache: "no-store",
     });
     const data = await response.json().catch(() => ({}));

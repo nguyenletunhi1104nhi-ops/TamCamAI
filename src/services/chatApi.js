@@ -1,3 +1,5 @@
+import { API_TIMEOUTS, apiRequest } from "./apiClient";
+
 export async function sendChatMessage({
   aiServiceBaseUrl,
   message,
@@ -7,46 +9,52 @@ export async function sendChatMessage({
   documents,
   history,
   relevantContext,
+  retrievalStatus,
   feedbackMemory,
   qLearningPolicy,
   conversationSummary,
   userProfile,
+  contextBundle,
+  persistentMemory,
+  authToken = "",
+  signal,
 }) {
-  const response = await fetch(`${aiServiceBaseUrl}/chat`, {
+  const headers = {
+    "Content-Type": "application/json",
+  };
+
+  if (authToken) {
+    headers.Authorization = `Bearer ${authToken}`;
+  }
+
+  const { data } = await apiRequest(`${aiServiceBaseUrl}/chat`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
+    headers,
     body: JSON.stringify({
       message,
       conversationId,
       userId,
+      authToken: authToken ? "__provided__" : "",
       tasks,
       documents,
       history,
       relevantContext,
+      retrievalStatus,
       feedbackMemory,
       qLearningPolicy,
       conversationSummary,
       userProfile,
+      contextBundle,
+      persistentMemory,
     }),
+    signal,
+    timeoutMs: API_TIMEOUTS.AI,
+    source: "chat-api",
+    retryPolicy: {
+      maxAttempts: 2,
+      baseDelayMs: 400,
+    },
   });
-
-  const data = await response.json().catch(() => ({}));
-
-  if (!response.ok || data.success === false) {
-    const chatError = new Error(
-      data.message ||
-        data.error ||
-        data.answer ||
-        data.reply ||
-        `HTTP error: ${response.status}`
-    );
-    chatError.errorKind = data.errorKind || data.aiErrorKind || "";
-    chatError.status = response.status;
-    chatError.details = data.details || "";
-    throw chatError;
-  }
 
   return data;
 }

@@ -107,6 +107,7 @@ function Settings() {
     try {
       const permission = await Notification.requestPermission();
       setNotificationPermission(permission);
+      window.dispatchEvent(new Event("tamcam-notification-permission"));
 
       if (permission === "granted") {
         new Notification("TamCam AI", {
@@ -171,7 +172,7 @@ function Settings() {
             <div>
               <h2 className="text-2xl font-bold">Thông báo</h2>
               <p className="text-gray-500 mt-1">
-                Nhận nhắc nhở khi task sắp đến giờ hoặc có deadline quan trọng.
+                Nhận nhắc nhở khi task sắp đến giờ hoặc có deadline quan trọng, trong khi bạn đang mở ứng dụng.
               </p>
               <p className="text-sm mt-3">
                 Trạng thái:{" "}

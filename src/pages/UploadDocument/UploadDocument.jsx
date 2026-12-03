@@ -6,7 +6,7 @@ import SelectedFileCard from "../../components/upload/SelectedFileCard";
 import UploadButton from "../../components/upload/UploadButton";
 import TamCamMascot from "../../components/brand/TamCamMascot";
 
-const fileTypes = ["PDF", "DOCX", "TXT", "XLSX", "CSV", "JSON"];
+const fileTypes = ["PDF", "DOCX", "PPTX", "TXT", "XLSX", "CSV", "JSON"];
 
 function UploadDocument() {
   const [selectedFile, setSelectedFile] = useState(null);
@@ -40,7 +40,7 @@ function UploadDocument() {
 
       <aside className="space-y-6">
         <div className="bg-white border border-pink-100 rounded-3xl p-6 shadow-sm">
-          <h2 className="text-xl font-bold mb-5">AI sẽ phân tích</h2>
+          <h2 className="text-xl font-bold mb-5">TamCam AI sẽ phân tích</h2>
 
           <div className="space-y-5">
             {[

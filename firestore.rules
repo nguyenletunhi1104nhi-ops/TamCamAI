@@ -29,11 +29,22 @@ service cloud.firestore {
       allow delete: if ownsExisting();
     }
 
+    match /calendarEvents/{eventId} {
+      allow create: if ownsIncoming();
+      allow read: if ownsExisting();
+      allow update: if ownsExisting() && ownsIncoming();
+      allow delete: if ownsExisting();
+    }
+
     match /documents/{documentId} {
       allow create: if ownsIncoming();
       allow read: if ownsExisting();
       allow update: if ownsExisting() && ownsIncoming();
       allow delete: if ownsExisting();
+    }
+
+    match /documentVectors/{vectorId} {
+      allow read, write: if false;
     }
 
     match /chatConversations/{conversationId} {
@@ -51,14 +62,17 @@ service cloud.firestore {
     }
 
     match /aiActionLogs/{actionLogId} {
-      allow create: if ownsIncoming();
       allow read: if ownsExisting();
-      allow update: if ownsExisting() && ownsIncoming();
-      allow delete: if ownsExisting();
+      allow create, update, delete: if false;
+    }
+
+    match /aiActionExecutions/{executionId} {
+      allow read, create, update, delete: if false;
     }
 
     match /users/{userId}/memories/{memoryId} {
-      allow read, create, update, delete: if ownsUserDocument(userId);
+      allow read: if ownsUserDocument(userId);
+      allow create, update, delete: if false;
     }
 
     match /{document=**} {

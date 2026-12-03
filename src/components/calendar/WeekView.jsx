@@ -17,6 +17,7 @@ function getWeekStart(date) {
 
 function WeekView({ highlightedTaskId }) {
   const [tasks, setTasks] = useState([]);
+  const [calendarEvents, setCalendarEvents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [currentWeek, setCurrentWeek] = useState(getWeekStart(new Date()));
 
@@ -32,7 +33,15 @@ function WeekView({ highlightedTaskId }) {
       orderBy("createdAt", "desc")
     );
 
-    const unsubscribe = onSnapshot(
+    let tasksLoaded = false;
+    let eventsLoaded = false;
+    const finishLoading = () => {
+      if (tasksLoaded && eventsLoaded) {
+        setLoading(false);
+      }
+    };
+
+    const unsubscribeTasks = onSnapshot(
       tasksQuery,
       (snapshot) => {
         const taskList = snapshot.docs.map((taskDoc) => ({
@@ -41,15 +50,44 @@ function WeekView({ highlightedTaskId }) {
         }));
 
         setTasks(taskList);
-        setLoading(false);
+        tasksLoaded = true;
+        finishLoading();
       },
       (error) => {
         console.error("Calendar tasks error:", error);
-        setLoading(false);
+        tasksLoaded = true;
+        finishLoading();
       }
     );
 
-    return () => unsubscribe();
+    const eventsQuery = query(
+      collection(db, "calendarEvents"),
+      where("userId", "==", auth.currentUser.uid)
+    );
+
+    const unsubscribeEvents = onSnapshot(
+      eventsQuery,
+      (snapshot) => {
+        const eventList = snapshot.docs.map((eventDoc) => ({
+          ...eventDoc.data(),
+          id: eventDoc.id,
+        }));
+
+        setCalendarEvents(eventList);
+        eventsLoaded = true;
+        finishLoading();
+      },
+      (error) => {
+        console.error("Calendar events error:", error);
+        eventsLoaded = true;
+        finishLoading();
+      }
+    );
+
+    return () => {
+      unsubscribeTasks();
+      unsubscribeEvents();
+    };
   }, []);
 
   useEffect(() => {
@@ -99,6 +137,7 @@ function WeekView({ highlightedTaskId }) {
 
         <CalendarBody
           tasks={tasks}
+          events={calendarEvents}
           currentWeek={currentWeek}
           highlightedTaskId={highlightedTaskId}
         />

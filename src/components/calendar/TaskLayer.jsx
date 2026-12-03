@@ -89,7 +89,7 @@ function markOverlaps(events) {
   return positionedEvents;
 }
 
-function TaskLayer({ tasks = [], currentWeek, highlightedTaskId }) {
+function TaskLayer({ tasks = [], events: calendarEvents = [], currentWeek, highlightedTaskId }) {
   if (!currentWeek) {
     return null;
   }
@@ -99,7 +99,7 @@ function TaskLayer({ tasks = [], currentWeek, highlightedTaskId }) {
 
   const weekEnd = getWeekEnd(currentWeek);
 
-  const events = tasks
+  const taskEvents = tasks
     .filter((task) => {
       if (!task.startDate || !task.startTime) {
         return false;
@@ -124,8 +124,37 @@ function TaskLayer({ tasks = [], currentWeek, highlightedTaskId }) {
       priority: task.priority,
       status: task.status,
       category: task.category,
+      sourceType: "task",
     }));
-  const positionedEvents = markOverlaps(events);
+  const standaloneEvents = calendarEvents
+    .filter((event) => {
+      if (!event.startDate || !event.startTime) {
+        return false;
+      }
+
+      const [year, month, day] = event.startDate
+        .split("-")
+        .map(Number);
+
+      const eventDate = new Date(year, month - 1, day);
+      eventDate.setHours(0, 0, 0, 0);
+
+      return eventDate >= weekStart && eventDate <= weekEnd;
+    })
+    .map((event) => ({
+      id: event.id,
+      title: event.title,
+      description: event.description,
+      day: getDayIndex(event.startDate),
+      start: event.startTime,
+      end: event.endTime || addOneHour(event.startTime),
+      priority: event.priority,
+      status: event.status,
+      category: event.category,
+      sourceType: "calendarEvent",
+      taskId: event.taskId,
+    }));
+  const positionedEvents = markOverlaps([...taskEvents, ...standaloneEvents]);
 
   return (
     <div className="absolute inset-0">

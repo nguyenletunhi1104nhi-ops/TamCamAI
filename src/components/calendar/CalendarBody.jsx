@@ -9,7 +9,7 @@ function getMinutes(time) {
   return hour * 60 + minute;
 }
 
-function CalendarBody({ tasks, currentWeek, highlightedTaskId }) {
+function CalendarBody({ tasks, events = [], currentWeek, highlightedTaskId }) {
   const bodyRef = useRef(null);
 
   useEffect(() => {
@@ -36,6 +36,7 @@ function CalendarBody({ tasks, currentWeek, highlightedTaskId }) {
           <GridLines />
           <TaskLayer
             tasks={tasks}
+            events={events}
             currentWeek={currentWeek}
             highlightedTaskId={highlightedTaskId}
           />

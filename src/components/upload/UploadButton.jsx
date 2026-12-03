@@ -1,6 +1,9 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 
+import { auth } from "../../firebase/firebase";
+import { API_TIMEOUTS, apiRequest } from "../../services/apiClient";
+
 function UploadButton({ file }) {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
@@ -49,16 +52,21 @@ function UploadButton({ file }) {
 
       const formData = new FormData();
       formData.append("file", file);
+      const authToken = auth.currentUser
+        ? await auth.currentUser.getIdToken()
+        : "";
 
-      const response = await fetch(`${apiBaseUrl}/api/analyze-document`, {
+      const { data } = await apiRequest(`${apiBaseUrl}/api/analyze-document`, {
         method: "POST",
+        headers: authToken
+          ? {
+              Authorization: `Bearer ${authToken}`,
+            }
+          : undefined,
         body: formData,
+        timeoutMs: API_TIMEOUTS.DOCUMENT,
+        source: "upload-document",
       });
-      const data = await response.json().catch(() => ({}));
-
-      if (!response.ok) {
-        throw new Error(data.message || "Không thể phân tích tài liệu.");
-      }
 
       console.log("Analyze document result:", data);
 

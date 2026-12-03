@@ -35,6 +35,8 @@ import {
 } from "firebase/firestore";
 
 import { auth, db } from "../../firebase/firebase";
+import { createAiTaskWithVerification } from "../../services/aiActionExecutor";
+import { reindexDocumentForRag } from "../../services/documentRagApi";
 import {
   detectNewTaskConflicts,
   findFreeSlotFromDate,
@@ -102,6 +104,7 @@ function getTaskSelectionKey(task, index) {
   return task.id || `draft-task-${index}`;
 }
 
+// eslint-disable-next-line no-unused-vars
 function normalizeStatus(value) {
   return String(value || "")
     .toLowerCase()
@@ -109,57 +112,6 @@ function normalizeStatus(value) {
     .replace(/đ/g, "d")
     .replace(/[\u0300-\u036f]/g, "")
     .trim();
-}
-
-function isTaskActive(task) {
-  const status = normalizeStatus(task.status);
-  return task.completed !== true && status !== "completed" && status !== "hoan thanh";
-}
-
-function getTaskDate(task) {
-  return task.startDate || task.deadline || "";
-}
-
-function getMinutes(time) {
-  const [hour, minute] = String(time || "").split(":").map(Number);
-
-  if (!Number.isFinite(hour) || !Number.isFinite(minute)) return null;
-
-  return hour * 60 + minute;
-}
-
-function toTime(minutes) {
-  const hour = Math.floor(minutes / 60);
-  const minute = minutes % 60;
-
-  return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
-}
-
-function addDaysToIsoDate(dateString, days) {
-  const [year, month, day] = String(dateString || "").split("-").map(Number);
-  const date = new Date(year, month - 1, day);
-
-  if (Number.isNaN(date.getTime())) return "";
-
-  date.setDate(date.getDate() + days);
-
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(
-    date.getDate()
-  ).padStart(2, "0")}`;
-}
-
-function getTimeRange(task) {
-  const start = getMinutes(task.startTime);
-
-  if (start === null) return null;
-
-  const end = getMinutes(task.endTime) ?? start + 60;
-
-  return {
-    start,
-    end: Math.max(end, start + 15),
-    duration: Math.max(end - start, 30),
-  };
 }
 
 function findFreeImportSlot(taskToMove, selectedTasks, existingTasks) {
@@ -184,33 +136,43 @@ function AnalysisResult() {
   const [draftTasks, setDraftTasks] = useState([]);
   const [existingTasks, setExistingTasks] = useState([]);
 
-  const analysisData =
-    location.state?.analysisData ||
-    (location.state?.tasks
-      ? {
-          success: true,
-          file: {
-            name: location.state.fileName,
-            size: location.state.fileSize,
-            type: location.state.fileType,
-          },
-          documentType: location.state.documentType,
-          documentPurpose: location.state.documentPurpose,
-          analysisSource: location.state.analysisSource,
-          textLength: location.state.textLength,
-          documentText: location.state.documentText,
-          textPreview: location.state.textPreview,
-          tasks: location.state.tasks,
-        }
-      : {});
+  const analysisData = useMemo(
+    () =>
+      location.state?.analysisData ||
+      (location.state?.tasks
+        ? {
+            success: true,
+            file: {
+              name: location.state.fileName,
+              size: location.state.fileSize,
+              type: location.state.fileType,
+            },
+            documentType: location.state.documentType,
+            documentPurpose: location.state.documentPurpose,
+            analysisSource: location.state.analysisSource,
+            textLength: location.state.textLength,
+            documentText: location.state.documentText,
+            textPreview: location.state.textPreview,
+            tasks: location.state.tasks,
+          }
+        : {}),
+    [location.state]
+  );
   const uploadedFile = location.state?.file || null;
   const fileName = analysisData.file?.name || uploadedFile?.name || "Tài liệu";
   const fileSize = analysisData.file?.size || uploadedFile?.size || 0;
   const textPreview = analysisData.textPreview || "";
-  const tasks = Array.isArray(analysisData.tasks) ? analysisData.tasks : [];
-  const suggestedTasks = Array.isArray(analysisData.suggestedTasks)
-    ? analysisData.suggestedTasks
-    : [];
+  const tasks = useMemo(
+    () => (Array.isArray(analysisData.tasks) ? analysisData.tasks : []),
+    [analysisData.tasks]
+  );
+  const suggestedTasks = useMemo(
+    () =>
+      Array.isArray(analysisData.suggestedTasks)
+        ? analysisData.suggestedTasks
+        : [],
+    [analysisData.suggestedTasks]
+  );
   const displayTasks = tasks.length ? tasks : suggestedTasks;
   const documentSummary =
     analysisData.documentSummary && typeof analysisData.documentSummary === "object"
@@ -237,9 +199,6 @@ function AnalysisResult() {
     : Array.isArray(analysisData.insights)
       ? analysisData.insights
       : [];
-  const numericColumns = Array.isArray(dataInsights?.numericColumns)
-    ? dataInsights.numericColumns
-    : [];
   const groupInsights = Array.isArray(dataInsights?.groupInsights)
     ? dataInsights.groupInsights
     : [];
@@ -389,10 +348,19 @@ function AnalysisResult() {
           fileSize,
           fileType: analysisData.file?.type || uploadedFile?.type || "",
           documentType: analysisData.documentType || "",
+          legacyDocumentType: analysisData.legacyDocumentType || "",
           documentPurpose: analysisData.documentPurpose || "",
           analysisSource: analysisData.analysisSource || "Document Analysis",
           confidenceLevel,
           isActionable,
+          processingStatus: analysisData.processingStatus || "",
+          processingVersion: analysisData.processingVersion || "",
+          sourceHash: analysisData.sourceHash || analysisData.documentMetadata?.sourceHash || "",
+          documentClassification: analysisData.documentClassification || null,
+          documentMetadata: analysisData.documentMetadata || null,
+          taskCandidates: Array.isArray(analysisData.taskCandidates)
+            ? analysisData.taskCandidates
+            : [],
           text: documentText,
           textLength: analysisData.textLength || documentText.length,
           textPreview: analysisData.textPreview || documentText.slice(0, 1000),
@@ -413,6 +381,13 @@ function AnalysisResult() {
         });
 
         setSavedDocumentId(documentRef.id);
+
+        reindexDocumentForRag({
+          documentId: documentRef.id,
+          authToken: await auth.currentUser.getIdToken(),
+        }).catch((error) => {
+          console.warn("Document semantic reindex unavailable:", error);
+        });
       } catch (error) {
         console.error("Save analyzed document error:", error);
       }
@@ -469,7 +444,13 @@ function AnalysisResult() {
       for (const item of selectedImportTasks) {
         const steps = normalizeTaskSteps(item);
 
-        await addDoc(collection(db, "tasks"), {
+        const execution = await createAiTaskWithVerification({
+          user: auth.currentUser,
+          actionSource: analysisData.analysisSource || "Document Analysis",
+          requestedBy: "document-analysis-import",
+          confirmed: true,
+          mutationCount: selectedImportTasks.length,
+          task: {
           title: item.title || "Nhiệm vụ chưa có tiêu đề",
           category: item.category || "Work",
           type: item.type || "Task",
@@ -493,11 +474,20 @@ function AnalysisResult() {
           source: analysisData.analysisSource || "Document Analysis",
           sourceFile: fileName,
           sourceText: item.sourceText || item.description || "",
-          userId: auth.currentUser.uid,
-          userEmail: auth.currentUser.email,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
+          },
         });
+
+        if (!execution.ok) {
+          throw new Error(
+            [
+              `Khong the xac minh import task "${item.title || "chua co tieu de"}".`,
+              execution.errors?.length ? execution.errors.join(" ") : execution.error,
+              execution.status ? `Trang thai: ${execution.status}.` : "",
+            ]
+              .filter(Boolean)
+              .join(" ")
+          );
+        }
       }
 
       alert(`Đã import ${selectedImportTasks.length} task vào Task List.`);

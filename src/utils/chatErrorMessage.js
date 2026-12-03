@@ -1,6 +1,7 @@
 export function getApiErrorKind(error) {
   const rawText = [
     error?.message,
+    error?.code,
     error?.errorKind,
     error?.status,
     error?.details,
@@ -20,6 +21,8 @@ export function getApiErrorKind(error) {
 
   if (
     rawText.includes("429") ||
+    rawText.includes("rate_limited") ||
+    rawText.includes("rate-limited") ||
     rawText.includes("quota") ||
     rawText.includes("rate limit") ||
     rawText.includes("rate-limit")
@@ -31,7 +34,10 @@ export function getApiErrorKind(error) {
     rawText.includes("failed to fetch") ||
     rawText.includes("fetch failed") ||
     rawText.includes("econnrefused") ||
-    rawText.includes("networkerror")
+    rawText.includes("networkerror") ||
+    rawText.includes("network_error") ||
+    rawText.includes("request_timeout") ||
+    rawText.includes("request-timeout")
   ) {
     return "network";
   }

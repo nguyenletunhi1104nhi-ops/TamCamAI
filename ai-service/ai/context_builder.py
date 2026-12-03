@@ -8,6 +8,23 @@ def build_context(payload: dict) -> dict:
     tasks = payload.get("tasks") or []
     documents = payload.get("documents") or []
     summary = payload.get("conversationSummary") or {}
+    context_bundle = payload.get("contextBundle") or {}
+    memory_context = (
+        context_bundle.get("userMemoryContext")
+        if isinstance(context_bundle, dict)
+        else {}
+    ) or {}
+    persistent_memory = payload.get("persistentMemory") or memory_context.get("memories") or []
+    server_task_context = (
+        context_bundle.get("taskContext")
+        if isinstance(context_bundle, dict)
+        else {}
+    ) or {}
+    server_calendar_context = (
+        context_bundle.get("calendarContext")
+        if isinstance(context_bundle, dict)
+        else {}
+    ) or {}
 
     relevant_tasks = [
         task
@@ -39,6 +56,25 @@ def build_context(payload: dict) -> dict:
         "feedbackMemory": payload.get("feedbackMemory") or "",
         "qLearningPolicy": payload.get("qLearningPolicy") or "",
         "userProfile": payload.get("userProfile") or {},
+        "contextBundle": context_bundle,
+        "persistentMemory": persistent_memory[:10],
+        "userMemoryContext": memory_context,
+        "serverTaskContext": server_task_context,
+        "serverCalendarContext": server_calendar_context,
+        "currentDateTime": (
+            context_bundle.get("currentDateTime")
+            if isinstance(context_bundle, dict)
+            else payload.get("currentDateTime")
+        )
+        or payload.get("currentDateTime")
+        or "",
+        "timezone": (
+            context_bundle.get("timezone")
+            if isinstance(context_bundle, dict)
+            else payload.get("timezone")
+        )
+        or payload.get("timezone")
+        or "Asia/Ho_Chi_Minh",
     }
 
 
@@ -48,4 +84,3 @@ def _is_relevant_task(normalized_message: str, task: dict) -> bool:
     if "ielts" in normalized_message:
         return "ielts" in title or "study" in category or "hoc" in title
     return True
-

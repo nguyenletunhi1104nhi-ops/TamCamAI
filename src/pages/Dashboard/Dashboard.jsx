@@ -1,14 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { Link } from "react-router-dom";
-import {
-  collection,
-  onSnapshot,
-  orderBy,
-  query,
-  where,
-} from "firebase/firestore";
-
-import { auth, db } from "../../firebase/firebase";
+import { useUserTasks } from "../../hooks/useUserTasks";
+import TaskSyncError from "../../components/task/TaskSyncError";
 
 import StatsCard from "../../components/dashboard/StatsCard";
 import TaskCard from "../../components/dashboard/TaskCard";
@@ -33,40 +26,7 @@ function isCompleted(task) {
 }
 
 function Dashboard() {
-  const [tasks, setTasks] = useState([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    if (!auth.currentUser) {
-      setLoading(false);
-      return undefined;
-    }
-
-    const tasksQuery = query(
-      collection(db, "tasks"),
-      where("userId", "==", auth.currentUser.uid),
-      orderBy("createdAt", "desc")
-    );
-
-    const unsubscribe = onSnapshot(
-      tasksQuery,
-      (snapshot) => {
-        setTasks(
-          snapshot.docs.map((taskDocument) => ({
-            ...taskDocument.data(),
-            id: taskDocument.id,
-          }))
-        );
-        setLoading(false);
-      },
-      (error) => {
-        console.error("Dashboard tasks error:", error);
-        setLoading(false);
-      }
-    );
-
-    return () => unsubscribe();
-  }, []);
+  const { tasks, loading, error, retry } = useUserTasks();
 
   const dashboardData = useMemo(() => {
     const today = getLocalDateString();
@@ -108,6 +68,8 @@ function Dashboard() {
       </div>
     );
   }
+
+  if (error) return <TaskSyncError error={error} onRetry={retry} />;
 
   return (
     <div className="space-y-7">

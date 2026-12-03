@@ -1,9 +1,9 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { collection, onSnapshot, query, where } from "firebase/firestore";
 
-import { auth, db } from "../firebase/firebase";
+import { db } from "../firebase/firebase";
+import { useAuthUser } from "../hooks/useAuthUser";
 import {
-  requestNotificationPermission,
   showDailyTaskSummaryNotification,
   showScheduleConflictNotification,
   showTaskNotification,
@@ -21,35 +21,65 @@ import {
 
 function rememberNotification(notifiedSet, key) {
   notifiedSet.add(key);
-  localStorage.setItem(
-    "tamcam-notified-tasks",
-    JSON.stringify(Array.from(notifiedSet))
-  );
+  try {
+    localStorage.setItem("tamcam-notified-tasks", JSON.stringify(Array.from(notifiedSet)));
+  } catch { /* Notifications still work when browser storage is unavailable. */ }
+}
+
+function loadNotifiedTasks() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("tamcam-notified-tasks") || "[]");
+    return new Set(Array.isArray(saved) ? saved : []);
+  } catch {
+    return new Set();
+  }
 }
 
 function NotificationManager() {
-  const tasksRef = useRef([]);
-  const notifiedTasksRef = useRef(
-    new Set(JSON.parse(localStorage.getItem("tamcam-notified-tasks") || "[]"))
+  const user = useAuthUser();
+  const [permission, setPermission] = useState(() =>
+    "Notification" in window ? Notification.permission : "unsupported"
   );
+  const tasksRef = useRef([]);
+  const notifiedTasksRef = useRef(loadNotifiedTasks());
 
   useEffect(() => {
+    let disposed = false;
+    let permissionStatus;
+    const refresh = () => setPermission("Notification" in window ? Notification.permission : "unsupported");
+    window.addEventListener("focus", refresh);
+    window.addEventListener("tamcam-notification-permission", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    navigator.permissions?.query({ name: "notifications" }).then((status) => {
+      if (disposed) return;
+      permissionStatus = status;
+      permissionStatus.addEventListener("change", refresh);
+      refresh();
+    }).catch(() => {});
+    return () => {
+      disposed = true;
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("tamcam-notification-permission", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+      permissionStatus?.removeEventListener("change", refresh);
+    };
+  }, []);
+
+  useEffect(() => {
+    tasksRef.current = [];
+    if (!user || permission !== "granted") return;
+    let active = true;
     let unsubscribe = () => {};
     let timer = null;
 
-    async function startNotificationWatcher() {
-      const allowed = await requestNotificationPermission();
-
-      if (!allowed || !auth.currentUser) {
-        return;
-      }
-
+    function startNotificationWatcher() {
       const tasksQuery = query(
         collection(db, "tasks"),
-        where("userId", "==", auth.currentUser.uid)
+        where("userId", "==", user.uid)
       );
 
       unsubscribe = onSnapshot(tasksQuery, (snapshot) => {
+        if (!active) return;
         const today = new Date();
         const todayIso = toIsoDate(today);
 
@@ -67,7 +97,7 @@ function NotificationManager() {
             )
           );
 
-        const summaryKey = ["daily-summary", auth.currentUser.uid, todayIso].join("-");
+        const summaryKey = ["daily-summary", user.uid, todayIso].join("-");
 
         if (todayTasks.length > 0 && !notifiedTasksRef.current.has(summaryKey)) {
           showDailyTaskSummaryNotification(todayTasks);
@@ -75,7 +105,7 @@ function NotificationManager() {
         }
 
         const conflicts = detectScheduleConflicts(tasksRef.current, { today });
-        const conflictKey = ["daily-conflicts", auth.currentUser.uid, todayIso].join("-");
+        const conflictKey = ["daily-conflicts", user.uid, todayIso].join("-");
 
         if (conflicts.length > 0 && !notifiedTasksRef.current.has(conflictKey)) {
           showScheduleConflictNotification(conflicts);
@@ -83,7 +113,7 @@ function NotificationManager() {
         }
 
         const unscheduledTasks = getUnscheduledTasks(tasksRef.current);
-        const unscheduledKey = ["daily-unscheduled", auth.currentUser.uid, todayIso].join("-");
+        const unscheduledKey = ["daily-unscheduled", user.uid, todayIso].join("-");
 
         if (
           unscheduledTasks.length > 0 &&
@@ -92,7 +122,7 @@ function NotificationManager() {
           showUnscheduledTasksNotification(unscheduledTasks);
           rememberNotification(notifiedTasksRef.current, unscheduledKey);
         }
-      });
+      }, () => { tasksRef.current = []; });
 
       timer = setInterval(() => {
         const now = new Date();
@@ -115,6 +145,7 @@ function NotificationManager() {
 
           const diff = (taskDateTime.getTime() - now.getTime()) / 60000;
           const notificationKey = [
+            user.uid,
             task.id,
             getEffectiveTaskDate(task, now),
             task.startTime,
@@ -136,12 +167,14 @@ function NotificationManager() {
     startNotificationWatcher();
 
     return () => {
+      active = false;
+      tasksRef.current = [];
       unsubscribe();
       if (timer) {
         clearInterval(timer);
       }
     };
-  }, []);
+  }, [user, permission]);
 
   return null;
 }

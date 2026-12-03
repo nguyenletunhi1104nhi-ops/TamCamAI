@@ -10,6 +10,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { auth } from "../../firebase/firebase";
+import { API_TIMEOUTS, apiRequest } from "../../services/apiClient";
 
 const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL || "http://localhost:5000";
@@ -65,16 +66,20 @@ function HealthCheck() {
   );
 
   async function fetchJson(url) {
-    const response = await fetch(url, {
-      cache: "no-store",
+    const authToken = url.startsWith(`${AI_SERVICE_BASE_URL}/`)
+      ? await auth.currentUser?.getIdToken()
+      : "";
+    const { data, status } = await apiRequest(url, {
+      headers: authToken ? { Authorization: `Bearer ${authToken}` } : {},
+      timeoutMs: API_TIMEOUTS.FAST,
+      source: "health-check",
     });
-    const data = await response.json().catch(() => ({}));
     const providerProbeFailed =
       url.includes("probe=ai") && data?.ai?.ok === false;
 
     return {
-      ok: response.ok && !providerProbeFailed,
-      status: response.status,
+      ok: status >= 200 && status < 300 && !providerProbeFailed,
+      status,
       data,
     };
   }
