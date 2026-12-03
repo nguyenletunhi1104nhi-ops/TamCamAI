@@ -1,14 +1,22 @@
 import { FiChevronLeft, FiChevronRight, FiSearch } from "react-icons/fi";
 
 function CalendarHeader({ currentWeek, onPrevWeek, onNextWeek, onToday }) {
-  const monthTitle = currentWeek.toLocaleDateString("vi-VN", {
+  const weekEnd = new Date(currentWeek);
+  weekEnd.setDate(weekEnd.getDate() + 6);
+  const monthFormat = new Intl.DateTimeFormat("vi-VN", {
     month: "long",
     year: "numeric",
   });
+  const spansMonths =
+    currentWeek.getMonth() !== weekEnd.getMonth() ||
+    currentWeek.getFullYear() !== weekEnd.getFullYear();
+  const monthTitle = spansMonths
+    ? `${monthFormat.format(currentWeek)} – ${monthFormat.format(weekEnd)}`
+    : monthFormat.format(currentWeek);
 
   return (
-    <div className="bg-white rounded-3xl p-6 border border-pink-100 shadow-sm flex items-center justify-between">
-      <div className="flex items-center gap-4">
+    <div className="bg-white rounded-3xl p-6 border border-pink-100 shadow-sm flex flex-wrap gap-4 items-center justify-between">
+      <div className="flex flex-wrap items-center gap-4">
         <button
           onClick={onToday}
           className="px-5 py-3 rounded-2xl border border-pink-100 font-semibold hover:bg-pink-50"
