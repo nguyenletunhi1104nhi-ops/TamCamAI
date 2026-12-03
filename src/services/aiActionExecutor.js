@@ -231,9 +231,10 @@ export async function createAiCalendarEventWithVerification({
   event,
   confirmed = false,
   signal,
+  operationId,
 }) {
   const actionType = "createCalendarEvent";
-  const idempotencyKey = buildCalendarEventIdempotencyKey(
+  const idempotencyKey = operationId ? `calendar-create:${operationId}` : buildCalendarEventIdempotencyKey(
     user?.uid || "",
     event,
     "CREATE_CALENDAR_EVENT"
@@ -255,9 +256,10 @@ export async function updateAiCalendarEventWithVerification({
   updatedFields,
   confirmed = false,
   signal,
+  operationId,
 }) {
   const actionType = "updateCalendarEvent";
-  const idempotencyKey = `${actionType}:${stableActionHash(
+  const idempotencyKey = operationId ? `calendar-update:${operationId}` : `${actionType}:${stableActionHash(
     stableStringify({
       userId: user?.uid || "",
       eventId,

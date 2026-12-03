@@ -51,8 +51,8 @@ function buildScheduleSuggestion(tasks, currentWeek) {
   if (conflicts.length === 0) {
     return {
       type: "healthy",
-      title: "Lịch tuần này ổn",
-      message: "Chưa thấy task nào bị trùng giờ trong tuần đang xem.",
+      title: weekTasks.length ? "Lịch tuần này ổn" : "Tuần này chưa có lịch",
+      message: weekTasks.length ? "Chưa thấy công việc hoặc sự kiện trùng giờ trong tuần đang xem." : "Chọn một ô giờ trống hoặc bấm Tạo lịch để bắt đầu.",
       conflicts,
       weekTasks,
     };
@@ -91,11 +91,11 @@ function formatDateLabel(dateString) {
   ).padStart(2, "0")}`;
 }
 
-function RightSidebar({ tasks = [], currentWeek }) {
+function RightSidebar({ tasks = [], events = [], currentWeek, selectedDate, onSelectDate }) {
   const [applying, setApplying] = useState(false);
   const suggestion = useMemo(
-    () => buildScheduleSuggestion(tasks, currentWeek),
-    [tasks, currentWeek]
+    () => buildScheduleSuggestion([...tasks, ...events.map((event) => ({ ...event, id: `event:${event.id}`, sourceType: "calendarEvent" }))], currentWeek),
+    [tasks, events, currentWeek]
   );
 
   async function applySuggestion() {
@@ -120,8 +120,8 @@ function RightSidebar({ tasks = [], currentWeek }) {
   }
 
   return (
-    <aside className="w-[280px] shrink-0 space-y-4">
-      <MiniCalendar />
+    <aside className="w-full xl:w-[280px] shrink-0 space-y-4">
+      <MiniCalendar key={toIsoDate(selectedDate)} selectedDate={selectedDate} onSelectDate={onSelectDate} />
 
       <div className="bg-white rounded-3xl border border-pink-100 p-5 shadow-sm">
         <div className="flex items-center gap-2">
@@ -129,7 +129,7 @@ function RightSidebar({ tasks = [], currentWeek }) {
             <Sparkles size={20} />
           </div>
           <div>
-            <h2 className="text-lg font-bold">AI gợi ý lịch</h2>
+            <h2 className="text-lg font-bold">Gợi ý sắp lịch</h2>
             <p className="text-xs text-gray-500">Dựa trên tuần đang xem</p>
           </div>
         </div>
@@ -160,7 +160,7 @@ function RightSidebar({ tasks = [], currentWeek }) {
               </div>
             </div>
 
-            {suggestion.slot ? (
+            {suggestion.slot && suggestion.taskToMove.sourceType !== "calendarEvent" ? (
               <div className="rounded-2xl bg-pink-50 border border-pink-100 p-4">
                 <div className="flex gap-3">
                   <Clock className="text-pink-500 shrink-0" size={20} />
@@ -186,16 +186,17 @@ function RightSidebar({ tasks = [], currentWeek }) {
               </div>
             ) : (
               <p className="text-sm text-gray-600">
-                Tuần này chưa còn khung trống đủ dài. Bạn nên dời bớt task sang
-                tuần khác.
+                {suggestion.taskToMove.sourceType === "calendarEvent"
+                  ? "Bấm vào sự kiện trên lịch để chọn lại ngày giờ phù hợp."
+                  : "Tuần này chưa còn khung trống đủ dài. Hãy chọn tuần khác."}
               </p>
             )}
           </div>
         )}
       </div>
 
-      <PriorityCard />
-      <ProgressCard />
+      <PriorityCard tasks={tasks} selectedDate={selectedDate} />
+      <ProgressCard tasks={tasks} selectedDate={selectedDate} />
       <AISuggestionCard />
     </aside>
   );

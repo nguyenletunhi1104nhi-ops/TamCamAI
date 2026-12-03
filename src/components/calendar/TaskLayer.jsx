@@ -63,6 +63,7 @@ function markOverlaps(events) {
 
     clusters.forEach((cluster) => {
       const columns = [];
+      const positionedCluster = [];
 
       cluster.events.forEach((event) => {
         const start = getMinutes(event.start);
@@ -76,20 +77,21 @@ function markOverlaps(events) {
           columns[columnIndex] = end;
         }
 
-        positionedEvents.push({
+        positionedCluster.push({
           ...event,
           overlapCount: columns.length,
           overlapIndex: columnIndex,
           hasConflict: cluster.events.length > 1,
         });
       });
+      positionedEvents.push(...positionedCluster.map((event) => ({ ...event, overlapCount: columns.length })));
     });
   });
 
   return positionedEvents;
 }
 
-function TaskLayer({ tasks = [], events: calendarEvents = [], currentWeek, highlightedTaskId }) {
+function TaskLayer({ tasks = [], events: calendarEvents = [], currentWeek, highlightedTaskId, onOpenEvent }) {
   if (!currentWeek) {
     return null;
   }
@@ -126,43 +128,40 @@ function TaskLayer({ tasks = [], events: calendarEvents = [], currentWeek, highl
       category: task.category,
       sourceType: "task",
     }));
-  const standaloneEvents = calendarEvents
-    .filter((event) => {
-      if (!event.startDate || !event.startTime) {
-        return false;
-      }
-
-      const [year, month, day] = event.startDate
-        .split("-")
-        .map(Number);
-
-      const eventDate = new Date(year, month - 1, day);
-      eventDate.setHours(0, 0, 0, 0);
-
-      return eventDate >= weekStart && eventDate <= weekEnd;
-    })
-    .map((event) => ({
+  const standaloneEvents = calendarEvents.flatMap((event) => {
+    if (!event.startDate || !event.startTime) return [];
+    return Array.from({ length: 7 }, (_, day) => {
+      const date = new Date(currentWeek);
+      date.setDate(date.getDate() + day);
+      const iso = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+      if (iso < event.startDate || iso > (event.endDate || event.startDate)) return null;
+      return {
       id: event.id,
+      viewKey: `${event.id}:${iso}`,
       title: event.title,
       description: event.description,
-      day: getDayIndex(event.startDate),
-      start: event.startTime,
-      end: event.endTime || addOneHour(event.startTime),
+      day,
+      start: iso === event.startDate ? event.startTime : "00:00",
+      end: iso === (event.endDate || event.startDate) ? event.endTime || addOneHour(event.startTime) : "24:00",
       priority: event.priority,
       status: event.status,
       category: event.category,
       sourceType: "calendarEvent",
       taskId: event.taskId,
-    }));
+      originalEvent: event,
+      };
+    }).filter(Boolean);
+  });
   const positionedEvents = markOverlaps([...taskEvents, ...standaloneEvents]);
 
   return (
-    <div className="absolute inset-0">
+    <div className="absolute inset-0 pointer-events-none">
       {positionedEvents.map((event) => (
         <TaskBlock
-          key={event.id}
+          key={event.viewKey || event.id}
           event={event}
           highlighted={event.id === highlightedTaskId}
+          onOpenEvent={onOpenEvent}
         />
       ))}
     </div>

@@ -4,6 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "test:calendar-ui": "node --experimental-vm-modules scripts/calendar-interactions-test.mjs",
     "dev": "vite",
     "build": "vite build",
     "eval:ai-chat": "node scripts/ai-chat-eval.mjs",

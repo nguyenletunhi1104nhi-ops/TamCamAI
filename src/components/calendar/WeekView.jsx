@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { onAuthStateChanged } from "firebase/auth";
 import { collection, onSnapshot, orderBy, query, where } from "firebase/firestore";
 import { auth, db } from "../../firebase/firebase";
 
@@ -6,6 +7,8 @@ import CalendarHeader from "./CalendarHeader";
 import CalendarHeaderRow from "./CalendarHeaderRow";
 import CalendarBody from "./CalendarBody";
 import RightSidebar from "./RightSidebar";
+import CalendarEventDialog from "./CalendarEventDialog";
+import { normalizeSearchText, toIsoDate } from "../../utils/scheduleUtils";
 
 function getWeekStart(date) {
   const nextDate = new Date(date);
@@ -19,72 +22,89 @@ function WeekView({ highlightedTaskId }) {
   const [tasks, setTasks] = useState([]);
   const [calendarEvents, setCalendarEvents] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [currentWeek, setCurrentWeek] = useState(getWeekStart(new Date()));
+  const [selectedDate, setSelectedDate] = useState(() => new Date());
+  const currentWeek = useMemo(() => getWeekStart(selectedDate), [selectedDate]);
+  const [search, setSearch] = useState("");
+  const [syncError, setSyncError] = useState("");
+  const [editingEvent, setEditingEvent] = useState(null);
 
   useEffect(() => {
-    if (!auth.currentUser) {
-      setLoading(false);
-      return undefined;
-    }
-
-    const tasksQuery = query(
-      collection(db, "tasks"),
-      where("userId", "==", auth.currentUser.uid),
-      orderBy("createdAt", "desc")
-    );
-
-    let tasksLoaded = false;
-    let eventsLoaded = false;
-    const finishLoading = () => {
-      if (tasksLoaded && eventsLoaded) {
+    let unsubscribeTasks = () => {};
+    let unsubscribeEvents = () => {};
+    const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
+      unsubscribeTasks();
+      unsubscribeEvents();
+      setTasks([]);
+      setCalendarEvents([]);
+      setSyncError("");
+      if (!user) {
         setLoading(false);
+        return;
       }
-    };
+      setLoading(true);
 
-    const unsubscribeTasks = onSnapshot(
-      tasksQuery,
-      (snapshot) => {
-        const taskList = snapshot.docs.map((taskDoc) => ({
-          ...taskDoc.data(),
-          id: taskDoc.id,
-        }));
+      const tasksQuery = query(
+        collection(db, "tasks"),
+        where("userId", "==", user.uid),
+        orderBy("createdAt", "desc")
+      );
 
-        setTasks(taskList);
-        tasksLoaded = true;
-        finishLoading();
-      },
-      (error) => {
-        console.error("Calendar tasks error:", error);
-        tasksLoaded = true;
-        finishLoading();
-      }
-    );
+      let tasksLoaded = false;
+      let eventsLoaded = false;
+      const finishLoading = () => {
+        if (tasksLoaded && eventsLoaded) {
+          setLoading(false);
+        }
+      };
 
-    const eventsQuery = query(
-      collection(db, "calendarEvents"),
-      where("userId", "==", auth.currentUser.uid)
-    );
+      unsubscribeTasks = onSnapshot(
+        tasksQuery,
+        (snapshot) => {
+          const taskList = snapshot.docs.map((taskDoc) => ({
+            ...taskDoc.data(),
+            id: taskDoc.id,
+          }));
 
-    const unsubscribeEvents = onSnapshot(
-      eventsQuery,
-      (snapshot) => {
-        const eventList = snapshot.docs.map((eventDoc) => ({
-          ...eventDoc.data(),
-          id: eventDoc.id,
-        }));
+          setTasks(taskList);
+          tasksLoaded = true;
+          finishLoading();
+        },
+        (error) => {
+          console.error("Calendar tasks error:", error);
+          setSyncError("Không tải được công việc. Dữ liệu lịch có thể chưa đầy đủ. Hãy tải lại trang để thử lại.");
+          tasksLoaded = true;
+          finishLoading();
+        }
+      );
 
-        setCalendarEvents(eventList);
-        eventsLoaded = true;
-        finishLoading();
-      },
-      (error) => {
-        console.error("Calendar events error:", error);
-        eventsLoaded = true;
-        finishLoading();
-      }
-    );
+      const eventsQuery = query(
+        collection(db, "calendarEvents"),
+        where("userId", "==", user.uid)
+      );
+
+      unsubscribeEvents = onSnapshot(
+        eventsQuery,
+        (snapshot) => {
+          const eventList = snapshot.docs.map((eventDoc) => ({
+            ...eventDoc.data(),
+            id: eventDoc.id,
+          }));
+
+          setCalendarEvents(eventList);
+          eventsLoaded = true;
+          finishLoading();
+        },
+        (error) => {
+          console.error("Calendar events error:", error);
+          setSyncError("Không đồng bộ được sự kiện. Dữ liệu lịch có thể chưa đầy đủ. Hãy tải lại trang để thử lại.");
+          eventsLoaded = true;
+          finishLoading();
+        }
+      );
+    });
 
     return () => {
+      unsubscribeAuth();
       unsubscribeTasks();
       unsubscribeEvents();
     };
@@ -96,11 +116,12 @@ function WeekView({ highlightedTaskId }) {
     const highlightedTask = tasks.find((task) => task.id === highlightedTaskId);
     if (!highlightedTask?.startDate) return;
 
-    setCurrentWeek(getWeekStart(highlightedTask.startDate));
+    const [year, month, day] = highlightedTask.startDate.split("-").map(Number);
+    setSelectedDate(new Date(year, month - 1, day));
   }, [highlightedTaskId, tasks]);
 
   const goPrevWeek = () => {
-    setCurrentWeek((previousWeek) => {
+    setSelectedDate((previousWeek) => {
       const nextWeek = new Date(previousWeek);
       nextWeek.setDate(nextWeek.getDate() - 7);
       return nextWeek;
@@ -108,7 +129,7 @@ function WeekView({ highlightedTaskId }) {
   };
 
   const goNextWeek = () => {
-    setCurrentWeek((previousWeek) => {
+    setSelectedDate((previousWeek) => {
       const nextWeek = new Date(previousWeek);
       nextWeek.setDate(nextWeek.getDate() + 7);
       return nextWeek;
@@ -116,34 +137,55 @@ function WeekView({ highlightedTaskId }) {
   };
 
   const goToday = () => {
-    setCurrentWeek(getWeekStart(new Date()));
+    setSelectedDate(new Date());
   };
+
+  function createEvent(date = toIsoDate(selectedDate), startTime = "08:00") {
+    const hour = Number(startTime.slice(0, 2));
+    setEditingEvent({ startDate: date, endDate: date, startTime, endTime: hour === 23 ? "23:59" : `${String(hour + 1).padStart(2, "0")}:00` });
+  }
+  const matchesSearch = (item) => normalizeSearchText(`${item.title || ""} ${item.description || ""}`).includes(normalizeSearchText(search));
+  const visibleTasks = tasks.filter(matchesSearch);
+  const visibleEvents = calendarEvents.filter(matchesSearch);
 
   if (loading) {
     return <p className="text-gray-500">Đang tải lịch...</p>;
   }
 
   return (
-    <div className="flex gap-6">
-      <div className="flex-1 bg-white rounded-[28px] border border-pink-100 overflow-hidden">
+    <div className="space-y-4">
+      {syncError && <p role="alert" className="rounded-xl bg-red-50 p-4 text-red-600">{syncError}</p>}
+      <div className="flex flex-col xl:flex-row gap-6 items-start">
+      <div className="w-full min-w-0 flex-1 bg-white rounded-[28px] border border-pink-100 overflow-hidden">
         <CalendarHeader
           currentWeek={currentWeek}
           onPrevWeek={goPrevWeek}
           onNextWeek={goNextWeek}
           onToday={goToday}
+          search={search}
+          onSearch={setSearch}
+          onCreate={() => createEvent()}
         />
 
-        <CalendarHeaderRow currentWeek={currentWeek} />
+        <p className="px-6 py-2 text-sm text-gray-500" role="status">{search
+          ? `Đang lọc lịch theo “${search}”.`
+          : "Bấm ô giờ trống để tạo lịch; bấm công việc hoặc sự kiện để mở chi tiết."}</p>
+
+        <CalendarHeaderRow currentWeek={currentWeek} selectedDate={selectedDate} onSelectDate={setSelectedDate} />
 
         <CalendarBody
-          tasks={tasks}
-          events={calendarEvents}
+          tasks={visibleTasks}
+          events={visibleEvents}
           currentWeek={currentWeek}
           highlightedTaskId={highlightedTaskId}
+          onCreate={createEvent}
+          onOpenEvent={setEditingEvent}
         />
       </div>
 
-      <RightSidebar tasks={tasks} currentWeek={currentWeek} />
+      <RightSidebar tasks={tasks} events={calendarEvents} currentWeek={currentWeek} selectedDate={selectedDate} onSelectDate={setSelectedDate} />
+      </div>
+      {editingEvent && <CalendarEventDialog event={editingEvent} onClose={() => setEditingEvent(null)} />}
     </div>
   );
 }

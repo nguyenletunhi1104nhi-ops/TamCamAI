@@ -37,7 +37,7 @@ function getColor(event) {
   };
 }
 
-function TaskBlock({ event, highlighted = false }) {
+function TaskBlock({ event, highlighted = false, onOpenEvent }) {
   const start = getMinutes(event.start);
   const end = getMinutes(event.end);
   const top = start;
@@ -60,11 +60,17 @@ function TaskBlock({ event, highlighted = false }) {
         : "/calendar"
       : `/task/${event.id}`;
 
+  const standalone = event.sourceType === "calendarEvent";
+  const Element = standalone ? "button" : Link;
+  const actionProps = standalone
+    ? { type: "button", onClick: () => onOpenEvent(event.originalEvent), "aria-label": `Mở lịch ${event.title}` }
+    : { to: targetPath };
+
   return (
-    <Link
-      to={targetPath}
+    <Element
+      {...actionProps}
       id={`calendar-task-${event.id}`}
-      className={`absolute rounded-xl p-3 border overflow-hidden hover:shadow-md transition ${
+      className={`absolute pointer-events-auto text-left cursor-pointer rounded-xl p-3 border overflow-hidden hover:shadow-md transition ${
         highlighted ? "shadow-lg ring-4 ring-pink-100 z-20" : "shadow-sm"
       }`}
       style={{
@@ -97,7 +103,7 @@ function TaskBlock({ event, highlighted = false }) {
           {event.description}
         </p>
       )}
-    </Link>
+    </Element>
   );
 }
 
