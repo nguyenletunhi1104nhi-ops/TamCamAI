@@ -2,10 +2,10 @@ const dayLabels = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
 
 import { toIsoDate } from "../../utils/scheduleUtils";
 
-function CalendarHeaderRow({ currentWeek, selectedDate, onSelectDate }) {
+function CalendarHeaderRow({ currentWeek, dayCount = 7, selectedDate, onSelectDate }) {
   const today = new Date();
 
-  const days = Array.from({ length: 7 }, (_, index) => {
+  const days = Array.from({ length: dayCount }, (_, index) => {
     const date = new Date(currentWeek);
     date.setDate(currentWeek.getDate() + index);
 
@@ -13,7 +13,7 @@ function CalendarHeaderRow({ currentWeek, selectedDate, onSelectDate }) {
       date.toDateString() === today.toDateString();
 
     return {
-      label: dayLabels[index],
+      label: dayLabels[date.getDay()],
       date: date.getDate(),
       active: isToday,
       value: date,
@@ -21,13 +21,13 @@ function CalendarHeaderRow({ currentWeek, selectedDate, onSelectDate }) {
   });
 
   return (
-    <div className="grid grid-cols-[90px_repeat(7,minmax(0,1fr))] bg-white border-b border-pink-100">
-      <div className="h-[90px]" />
+    <div className="grid bg-white border-b border-pink-100 calendar-time-grid calendar-day-heading" style={{ "--calendar-days": dayCount }}>
+      <div className="h-[76px]" />
 
       {days.map((day) => (
         <div
           key={`${day.label}-${day.date}`}
-          className="h-[90px] flex flex-col items-center justify-center"
+          className="h-[76px] flex flex-col items-center justify-center"
         >
           <p className="text-sm text-gray-500">{day.label}</p>
 

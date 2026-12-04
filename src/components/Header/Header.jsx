@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Bell, CalendarClock, ListTodo, Search, Menu } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
@@ -179,14 +179,14 @@ function Header({ onToggleMenu, menuOpen = false }) {
         {onToggleMenu && <Button id="app-menu-toggle" iconOnly variant="secondary" className="app-menu-toggle" aria-label="Mở menu" aria-expanded={menuOpen} aria-controls="app-navigation" onClick={onToggleMenu}><Menu size={20} /></Button>}
       <div className="min-w-0">
         <h1>{pageTitle}</h1>
-        <p className="app-header__subtitle">
+        <p className="app-header__subtitle" style={location.pathname === "/calendar" ? { fontSize: 14, color: "#4b5563" } : undefined}>
           {userName ? `Chào ${userName}!` : "Chào bạn"}
         </p>
       </div>
       </div>
 
       <div className="flex items-center gap-3">
-        <Button to="/tasks" variant="secondary" className="hidden lg:inline-flex"><Search size={18} />Tìm công việc</Button>
+        {location.pathname !== "/calendar" && <Button to="/tasks" variant="secondary" className="hidden lg:inline-flex"><Search size={18} />Tìm công việc</Button>}
 
         <div className="relative">
           <button

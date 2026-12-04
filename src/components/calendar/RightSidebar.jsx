@@ -52,7 +52,7 @@ function buildScheduleSuggestion(tasks, currentWeek) {
     return {
       type: "healthy",
       title: weekTasks.length ? "Lịch tuần này ổn" : "Tuần này chưa có lịch",
-      message: weekTasks.length ? "Chưa thấy công việc hoặc sự kiện trùng giờ trong tuần đang xem." : "Chọn một ô giờ trống hoặc bấm Tạo lịch để bắt đầu.",
+      message: weekTasks.length ? "Chưa thấy công việc hoặc sự kiện trùng giờ trong tuần đang xem." : "Chọn một ô giờ trống hoặc bấm Tạo mới để bắt đầu.",
       conflicts,
       weekTasks,
     };
@@ -91,7 +91,7 @@ function formatDateLabel(dateString) {
   ).padStart(2, "0")}`;
 }
 
-function RightSidebar({ tasks = [], events = [], currentWeek, selectedDate, onSelectDate }) {
+function RightSidebar({ tasks = [], events = [], currentWeek, selectedDate, onSelectDate, view = "week" }) {
   const [applying, setApplying] = useState(false);
   const suggestion = useMemo(
     () => buildScheduleSuggestion([...tasks, ...events.map((event) => ({ ...event, id: `event:${event.id}`, sourceType: "calendarEvent" }))], currentWeek),
@@ -123,6 +123,11 @@ function RightSidebar({ tasks = [], events = [], currentWeek, selectedDate, onSe
     <aside className="w-full xl:w-[280px] shrink-0 space-y-4">
       <MiniCalendar key={toIsoDate(selectedDate)} selectedDate={selectedDate} onSelectDate={onSelectDate} />
 
+      <section className="ui-panel space-y-4" aria-label="Ưu tiên và tiến độ trong ngày">
+        <PriorityCard tasks={tasks} selectedDate={selectedDate} embedded />
+        <div className="border-t border-pink-100 pt-4"><ProgressCard tasks={tasks} selectedDate={selectedDate} embedded /></div>
+      </section>
+
       <div className="ui-panel">
         <div className="flex items-center gap-2">
           <div className="w-10 h-10 rounded-xl bg-pink-100 text-pink-500 flex items-center justify-center">
@@ -130,7 +135,7 @@ function RightSidebar({ tasks = [], events = [], currentWeek, selectedDate, onSe
           </div>
           <div>
             <h2 className="text-lg font-semibold">Gợi ý sắp lịch</h2>
-            <p className="text-xs text-gray-500">Dựa trên tuần đang xem</p>
+            <p className="text-sm text-gray-600">{view === "week" || view === "agenda" ? "Dựa trên tuần đang xem" : "Dựa trên tuần của ngày đã chọn"}</p>
           </div>
         </div>
 
@@ -195,8 +200,6 @@ function RightSidebar({ tasks = [], events = [], currentWeek, selectedDate, onSe
         )}
       </div>
 
-      <PriorityCard tasks={tasks} selectedDate={selectedDate} />
-      <ProgressCard tasks={tasks} selectedDate={selectedDate} />
       <AISuggestionCard />
     </aside>
   );

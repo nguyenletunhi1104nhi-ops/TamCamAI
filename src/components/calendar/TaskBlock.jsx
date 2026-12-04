@@ -37,12 +37,12 @@ function getColor(event) {
   };
 }
 
-function TaskBlock({ event, highlighted = false, onOpenEvent }) {
+function TaskBlock({ event, highlighted = false, dayCount = 7, onOpenEvent }) {
   const start = getMinutes(event.start);
   const end = getMinutes(event.end);
   const top = start;
   const height = Math.max(end - start, 45);
-  const dayWidth = 100 / 7;
+  const dayWidth = 100 / dayCount;
   const gap = 8;
   const color = getColor(event);
   const overlapCount = Math.max(1, Number(event.overlapCount) || 1);

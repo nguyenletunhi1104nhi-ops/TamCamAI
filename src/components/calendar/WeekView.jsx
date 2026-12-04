@@ -8,6 +8,9 @@ import CalendarHeaderRow from "./CalendarHeaderRow";
 import CalendarBody from "./CalendarBody";
 import RightSidebar from "./RightSidebar";
 import CalendarEventDialog from "./CalendarEventDialog";
+import { MonthView, AgendaView } from "./CalendarDateViews";
+import { shiftCalendarDate } from "../../utils/calendarViewUtils";
+import "./Calendar.css";
 import { normalizeSearchText, toIsoDate } from "../../utils/scheduleUtils";
 
 function getWeekStart(date) {
@@ -24,6 +27,10 @@ function WeekView({ highlightedTaskId }) {
   const [loading, setLoading] = useState(true);
   const [selectedDate, setSelectedDate] = useState(() => new Date());
   const currentWeek = useMemo(() => getWeekStart(selectedDate), [selectedDate]);
+  const [view, setView] = useState(() => typeof window !== "undefined" && window.matchMedia("(max-width: 639px)").matches ? "day" : "week");
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [kind, setKind] = useState("all");
+  const [scrollRequest, setScrollRequest] = useState(0);
   const [search, setSearch] = useState("");
   const [syncError, setSyncError] = useState("");
   const [editingEvent, setEditingEvent] = useState(null);
@@ -120,45 +127,32 @@ function WeekView({ highlightedTaskId }) {
     setSelectedDate(new Date(year, month - 1, day));
   }, [highlightedTaskId, tasks]);
 
-  const goPrevWeek = () => {
-    setSelectedDate((previousWeek) => {
-      const nextWeek = new Date(previousWeek);
-      nextWeek.setDate(nextWeek.getDate() - 7);
-      return nextWeek;
-    });
-  };
-
-  const goNextWeek = () => {
-    setSelectedDate((previousWeek) => {
-      const nextWeek = new Date(previousWeek);
-      nextWeek.setDate(nextWeek.getDate() + 7);
-      return nextWeek;
-    });
-  };
-
-  const goToday = () => {
-    setSelectedDate(new Date());
-  };
-
+  const goPrevWeek = () => setSelectedDate(date => shiftCalendarDate(date, view, -1));
+  const goNextWeek = () => setSelectedDate(date => shiftCalendarDate(date, view, 1));
+  const goToday = () => { setSelectedDate(new Date()); setScrollRequest(value => value + 1); };
+  const openDay = date => { setSelectedDate(date); setView("day"); };
+  const timeStart = view === "day" ? selectedDate : currentWeek;
+  const dayCount = view === "day" ? 1 : 7;
   function createEvent(date = toIsoDate(selectedDate), startTime = "08:00") {
     const hour = Number(startTime.slice(0, 2));
     setEditingEvent({ startDate: date, endDate: date, startTime, endTime: hour === 23 ? "23:59" : `${String(hour + 1).padStart(2, "0")}:00` });
   }
   const matchesSearch = (item) => normalizeSearchText(`${item.title || ""} ${item.description || ""}`).includes(normalizeSearchText(search));
-  const visibleTasks = tasks.filter(matchesSearch);
-  const visibleEvents = calendarEvents.filter(matchesSearch);
+  const visibleTasks = kind === "events" ? [] : tasks.filter(matchesSearch);
+  const visibleEvents = kind === "tasks" ? [] : calendarEvents.filter(matchesSearch);
 
   if (loading) {
     return <p className="text-gray-500">Đang tải lịch...</p>;
   }
 
   return (
-    <div className="space-y-4">
+    <div className="calendar-page space-y-4">
       {syncError && <p role="alert" className="rounded-xl bg-red-50 p-4 text-red-600">{syncError}</p>}
       <div className="flex flex-col xl:flex-row gap-6 items-start">
-      <div className="ui-panel w-full min-w-0 flex-1 p-0 overflow-hidden">
+      <div className="ui-panel w-full min-w-0 flex-1 p-0">
         <CalendarHeader
           currentWeek={currentWeek}
+          selectedDate={selectedDate} view={view} onView={setView} kind={kind} onKind={setKind}
           onPrevWeek={goPrevWeek}
           onNextWeek={goNextWeek}
           onToday={goToday}
@@ -167,27 +161,25 @@ function WeekView({ highlightedTaskId }) {
           onCreate={() => createEvent()}
         />
 
-        <p className="px-6 py-2 text-sm text-gray-500" role="status">{search
+        <p className="calendar-instructions px-6 py-2 text-sm text-gray-600" role="status"><span className="calendar-help-full">{search
           ? `Đang lọc lịch theo “${search}”.`
-          : "Bấm ô giờ trống để tạo lịch; bấm công việc hoặc sự kiện để mở chi tiết."}</p>
+          : view === "month" ? "Bấm ngày để xem chi tiết; bấm dấu + để tạo sự kiện." : view === "agenda" ? "Bấm công việc hoặc sự kiện để mở chi tiết; dùng Tạo mới để thêm lịch." : "Bấm ô giờ trống để tạo sự kiện; bấm công việc hoặc sự kiện để mở chi tiết."}</span><span className="calendar-help-short">{search ? `Đang lọc: “${search}”` : view === "month" ? "Bấm ngày để xem lịch chi tiết." : view === "agenda" ? "Lịch sắp xếp theo ngày." : "Bấm ô trống để thêm sự kiện."}</span></p>
 
-        <div className="overflow-x-auto">
-        <div className="min-w-[700px]">
-        <CalendarHeaderRow currentWeek={currentWeek} selectedDate={selectedDate} onSelectDate={setSelectedDate} />
-
-        <CalendarBody
-          tasks={visibleTasks}
-          events={visibleEvents}
-          currentWeek={currentWeek}
-          highlightedTaskId={highlightedTaskId}
-          onCreate={createEvent}
-          onOpenEvent={setEditingEvent}
-        />
-        </div>
+        {view === "month" ? <MonthView selectedDate={selectedDate} tasks={visibleTasks} events={visibleEvents} onSelectDay={openDay} onCreate={createEvent} onOpenEvent={setEditingEvent} />
+          : view === "agenda" ? <AgendaView currentWeek={currentWeek} tasks={visibleTasks} events={visibleEvents} onCreate={createEvent} onOpenEvent={setEditingEvent} />
+          : <div className="overflow-x-auto rounded-b-[20px]">
+            <div style={{ minWidth: dayCount === 1 ? 0 : 700 }}>
+              <CalendarHeaderRow currentWeek={timeStart} dayCount={dayCount} selectedDate={selectedDate} onSelectDate={setSelectedDate} />
+              <CalendarBody key={`${view}:${toIsoDate(timeStart)}:${scrollRequest}`} tasks={visibleTasks} events={visibleEvents} currentWeek={timeStart} dayCount={dayCount} highlightedTaskId={highlightedTaskId} onCreate={createEvent} onOpenEvent={setEditingEvent} />
+            </div>
+          </div>}
+      </div>
+      <div className="calendar-sidebar">
+        <button type="button" className="calendar-sidebar-toggle" aria-expanded={sidebarOpen} aria-controls="calendar-day-info" onClick={() => setSidebarOpen(value => !value)}>{sidebarOpen ? "Ẩn thông tin trong ngày" : "Xem lịch tháng & tiến độ"}<span aria-hidden="true">{sidebarOpen ? "−" : "+"}</span></button>
+        <div id="calendar-day-info" className="calendar-sidebar-body" data-open={sidebarOpen}>
+      <RightSidebar view={view} tasks={tasks} events={calendarEvents} currentWeek={currentWeek} selectedDate={selectedDate} onSelectDate={setSelectedDate} />
         </div>
       </div>
-
-      <RightSidebar tasks={tasks} events={calendarEvents} currentWeek={currentWeek} selectedDate={selectedDate} onSelectDate={setSelectedDate} />
       </div>
       {editingEvent && <CalendarEventDialog event={editingEvent} onClose={() => setEditingEvent(null)} />}
     </div>

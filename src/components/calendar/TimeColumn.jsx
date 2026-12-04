@@ -8,7 +8,7 @@ function TimeColumn() {
       {hours.map((hour) => (
         <div
           key={hour}
-          className="h-[60px] px-5 text-sm text-gray-500 border-b border-pink-50"
+          className="h-[60px] px-3 text-sm text-gray-600 border-b border-pink-50"
         >
           {hour}
         </div>

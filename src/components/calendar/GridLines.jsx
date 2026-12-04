@@ -1,9 +1,9 @@
 import { toIsoDate } from "../../utils/scheduleUtils";
 
-function GridLines({ currentWeek, onCreate }) {
+function GridLines({ currentWeek, dayCount = 7, onCreate }) {
   return (
-    <div className="absolute inset-0 grid grid-cols-7">
-      {Array.from({ length: 7 }).map((_, dayIndex) => (
+    <div className="absolute inset-0 grid" style={{ gridTemplateColumns: `repeat(${dayCount}, minmax(0,1fr))` }}>
+      {Array.from({ length: dayCount }).map((_, dayIndex) => (
         <div key={dayIndex} className="border-r border-pink-100">
           {Array.from({ length: 24 }).map((_, hourIndex) => {
             const date = new Date(currentWeek);

@@ -13,10 +13,10 @@ function StatsCard({ title, value, note, icon, tone = "pink", trend }) {
   };
 
   return (
-    <Card>
-      <div className="flex items-center justify-between">
+    <Card className="dashboard-stat">
+      <div className="flex items-center justify-between gap-2">
         <div
-          className={`w-11 h-11 rounded-xl ${
+          className={`w-8 h-8 sm:w-11 sm:h-11 shrink-0 rounded-lg sm:rounded-xl ${
             tones[tone] || tones.pink
           } flex items-center justify-center text-3xl`}
         >
@@ -24,12 +24,12 @@ function StatsCard({ title, value, note, icon, tone = "pink", trend }) {
         </div>
 
         <div className="text-right">
-          <p className="text-gray-600">{title}</p>
-          <h3 className="text-3xl font-bold mt-1">{value}</h3>
+          <p className="text-xs sm:text-sm text-gray-600">{title}</p>
+          <h3 className="text-2xl sm:text-3xl font-bold mt-1">{value}</h3>
         </div>
       </div>
 
-      <p className="text-gray-500 text-sm mt-5">
+      <p className="text-gray-600 text-xs sm:text-sm mt-2 sm:mt-5">
         {trend && <span className="text-green-500 font-semibold">{trend} </span>}
         {note}
       </p>

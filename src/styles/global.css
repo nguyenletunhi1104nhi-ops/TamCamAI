@@ -121,8 +121,8 @@ button:disabled { cursor: not-allowed; }
   .app-header h1 { font-size: 20px; }
   .app-header__subtitle { font-size: 12px; }
   @layer components {
-    .ui-panel { padding: 18px; border-radius: 16px; }
-    .ui-stack { gap: 18px; }
+    .ui-panel { padding: 14px; border-radius: 14px; }
+    .ui-stack { gap: 12px; }
   }
 }
 @media (prefers-reduced-motion: reduce) {

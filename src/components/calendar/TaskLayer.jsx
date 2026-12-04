@@ -1,19 +1,13 @@
 import TaskBlock from "./TaskBlock";
+import { calendarDays } from "../../utils/calendarViewUtils";
+import { toIsoDate } from "../../utils/scheduleUtils";
 
-function getWeekEnd(currentWeek) {
+function getWeekEnd(currentWeek, dayCount = 7) {
   const weekEnd = new Date(currentWeek);
-  weekEnd.setDate(weekEnd.getDate() + 6);
+  weekEnd.setDate(weekEnd.getDate() + dayCount - 1);
   weekEnd.setHours(23, 59, 59, 999);
 
   return weekEnd;
-}
-
-function getDayIndex(dateString) {
-  const [year, month, day] = dateString.split("-").map(Number);
-
-  const date = new Date(year, month - 1, day);
-
-  return date.getDay();
 }
 
 function addOneHour(time) {
@@ -91,7 +85,7 @@ function markOverlaps(events) {
   return positionedEvents;
 }
 
-function TaskLayer({ tasks = [], events: calendarEvents = [], currentWeek, highlightedTaskId, onOpenEvent }) {
+function TaskLayer({ tasks = [], events: calendarEvents = [], currentWeek, dayCount = 7, highlightedTaskId, onOpenEvent }) {
   if (!currentWeek) {
     return null;
   }
@@ -99,8 +93,9 @@ function TaskLayer({ tasks = [], events: calendarEvents = [], currentWeek, highl
   const weekStart = new Date(currentWeek);
   weekStart.setHours(0, 0, 0, 0);
 
-  const weekEnd = getWeekEnd(currentWeek);
+  const weekEnd = getWeekEnd(currentWeek, dayCount);
 
+  const dateKeys = calendarDays(currentWeek, dayCount).map(toIsoDate);
   const taskEvents = tasks
     .filter((task) => {
       if (!task.startDate || !task.startTime) {
@@ -120,7 +115,7 @@ function TaskLayer({ tasks = [], events: calendarEvents = [], currentWeek, highl
       id: task.id,
       title: task.title,
       description: task.description,
-      day: getDayIndex(task.startDate),
+      day: dateKeys.indexOf(task.startDate),
       start: task.startTime,
       end: task.endTime || addOneHour(task.startTime),
       priority: task.priority,
@@ -130,7 +125,7 @@ function TaskLayer({ tasks = [], events: calendarEvents = [], currentWeek, highl
     }));
   const standaloneEvents = calendarEvents.flatMap((event) => {
     if (!event.startDate || !event.startTime) return [];
-    return Array.from({ length: 7 }, (_, day) => {
+    return Array.from({ length: dayCount }, (_, day) => {
       const date = new Date(currentWeek);
       date.setDate(date.getDate() + day);
       const iso = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -159,7 +154,7 @@ function TaskLayer({ tasks = [], events: calendarEvents = [], currentWeek, highl
       {positionedEvents.map((event) => (
         <TaskBlock
           key={event.viewKey || event.id}
-          event={event}
+          event={event} dayCount={dayCount}
           highlighted={event.id === highlightedTaskId}
           onOpenEvent={onOpenEvent}
         />

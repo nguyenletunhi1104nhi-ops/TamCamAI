@@ -44,12 +44,12 @@ async function load(filename) {
   });
   return module;
 }
-async function mount(name, props) {
+async function mount(name, props, exportName = "default") {
   const module = await load(`src/components/calendar/${name}.jsx`);
   await module.evaluate();
   let renderer;
   await act(async () => {
-    renderer = create(React.createElement(module.namespace.default, props), {
+    renderer = create(React.createElement(module.namespace[exportName], props), {
       createNodeMock: (element) => element.type === "dialog" ? { showModal() {}, close() {} } : null,
     });
   });
@@ -133,3 +133,48 @@ assert.equal(calls.length, before);
 assert.ok(renderer.root.findByProps({ role: "alert" }));
 await act(async () => renderer.unmount());
 console.log("PASS calendar review, duplicate guard, explicit delete confirmation and invalid time rejection");
+
+// New views must preserve real dates and original event records.
+const util = await load("src/utils/calendarViewUtils.js");
+await util.evaluate();
+const { shiftCalendarDate, initialCalendarScroll, itemsForDate } = util.namespace;
+const nextMonth = shiftCalendarDate(new Date(2028, 0, 31), "month", 1);
+assert.equal(nextMonth.getMonth(), 1);
+assert.equal(nextMonth.getDate(), 29);
+assert.equal(shiftCalendarDate(new Date(2026, 11, 31), "day", 1).getFullYear(), 2027);
+assert.equal(initialCalendarScroll(new Date(2026, 11, 3), 1), 420);
+assert.equal(initialCalendarScroll(new Date(2026, 11, 3), 1, [{startDate:"2026-12-03", startTime:"06:30"}]), 330);
+assert.equal(itemsForDate("2027-01-01", [], [event])[0].startTime, "00:00");
+renderer = await mount("TaskLayer", { currentWeek: new Date(2026, 11, 30), dayCount: 1, events: [event], onOpenEvent: value => { chosen = value; } });
+assert.equal(renderer.root.findAllByType("button").length, 1);
+assert.ok(renderer.root.findByType("button").props.style.width.includes("100%"), "day view uses the full date column");
+await act(async () => button(renderer, "Mở lịch Multi-day").props.onClick());
+assert.equal(chosen, event);
+await act(async () => renderer.unmount());
+renderer = await mount("GridLines", {currentWeek:new Date(2026,11,30),dayCount:1,onCreate:(...value)=>{chosen=value;}});
+assert.equal(renderer.root.findAllByType("button").length,24);
+await act(async()=>button(renderer,"Tạo lịch 2026-12-30 08:00").props.onClick());
+assert.deepEqual(chosen,["2026-12-30","08:00"]);
+await act(async()=>renderer.unmount());
+renderer = await mount("CalendarDateViews", {selectedDate:new Date(2028,1,10),tasks:[],events:[],onSelectDay:date=>{chosen=date;},onCreate(){},onOpenEvent(){}}, "MonthView");
+assert.ok(button(renderer,"Xem ngày 2028-02-29"));
+await act(async()=>button(renderer,"Xem ngày 2028-02-29").props.onClick());
+assert.equal(chosen.getDate(),29);
+await act(async()=>renderer.unmount());
+renderer = await mount("CalendarDateViews", {currentWeek:new Date(2026,11,27),tasks:[],events:[event],onCreate(){},onOpenEvent:value=>{chosen=value;}}, "AgendaView");
+assert.equal(renderer.root.findAllByType("button").filter(node=>node.props["aria-label"]==="Mở lịch Multi-day").length,4);
+await act(async()=>button(renderer,"Mở lịch Multi-day").props.onClick());
+assert.equal(chosen,event);
+await act(async()=>renderer.unmount());
+console.log("PASS day slots and full-width items, leap-month navigation, early-event scrolling, month selection and cross-year agenda events");
+globalThis.document = { addEventListener() {}, removeEventListener() {} };
+const clockDate = new Date();
+renderer = await mount("CurrentTimeLine", {currentWeek:new Date(clockDate.getFullYear(),clockDate.getMonth(),clockDate.getDate()),dayCount:1});
+assert.equal(renderer.root.findByProps({role:"img"}).props.style.left,"0%");
+assert.equal(renderer.root.findByProps({role:"img"}).props.style.width,"100%");
+assert.match(renderer.root.findByProps({role:"img"}).props["aria-label"],/Giờ hiện tại/);
+await act(async()=>renderer.unmount());
+renderer = await mount("CurrentTimeLine", {currentWeek:new Date(clockDate.getFullYear(),clockDate.getMonth(),clockDate.getDate()-1),dayCount:1});
+assert.equal(renderer.toJSON(),null,"no current-time indicator on another date");
+await act(async()=>renderer.unmount());
+console.log("PASS current-time indicator covers today's day column only and hides on other dates");

@@ -1,0 +1,11 @@
+# Calendar UX and compact mobile layout
+
+Calendar supports Day, Week, Month and Agenda views. Previous/next navigation follows the active view and clamps month changes correctly at month end. Month dates open Day view; agenda skips empty dates. Task links and original standalone-event dialogs remain available.
+
+Timed views open at 07:00, or earlier when an item starts before the working day. Opening a highlighted task still scrolls to it. The current-time indicator includes a readable time label, updates every 30 seconds and on returning to the tab, and only appears on the current date. The local calendar search is the only search shown on this page, with task/event filtering. The create menu describes the difference between a task and an event.
+
+On screens under 640 px, Calendar initially uses Day view. The toolbar is compact, month cells show event counts instead of compressed event cards, and the sidebar information opens on request. Priority and progress share one card. Mini-calendar labels have improved size and contrast. Mobile panel padding and spacing are reduced; Dashboard statistics use two columns with smaller icons, values and notes. Desktop layout is preserved.
+
+Validation: targeted ESLint, production build and calendar interaction tests pass. Tests cover leap months, month-end/year navigation, early-event scrolling, day slots, original event identity across dates, cross-year agenda, and current-time visibility. Existing dialog review/duplicate-submit/delete-confirmation tests continue to pass.
+
+Browser validation used the real UI components in an isolated preview with synthetic records and all writes disabled. Verified 1440 px desktop, 390 px and 320 px phones; no page horizontal overflow. Checked Day/Week/Month/Agenda, search and kind filters, task navigation, empty-slot draft date/time, event details, create menu, current-time visibility, month-count drilldown, sidebar expansion and two-column Dashboard cards. Mobile toolbar measured about 154 px high. Production Firestore data and authentication were not modified during this change.
