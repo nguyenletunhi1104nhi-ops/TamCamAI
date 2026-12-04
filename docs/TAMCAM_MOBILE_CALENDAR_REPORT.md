@@ -1,0 +1,7 @@
+# Mobile Calendar layout inspired by the supplied iOS reference
+
+The mobile Calendar uses a white full-width surface, compact app navigation, a month-back pill and icon actions for view selection, search/filter and creation. A Monday-first week strip selects the date and moves between weeks. The selected date appears above the timeline. The Today pill and calendar information action float at the bottom; the information panel opens above them with a close control. Desktop controls and layout remain available.
+
+The time grid fills the remaining screen height and scrolls independently. Its current-time label sits in the hour gutter, with neutral gray grid lines and the existing TamCam pink accent. End-of-day padding keeps late events reachable above the floating controls. The image is used as visual inspiration; no lunar-date data or device status bar is fabricated.
+
+Validation: targeted ESLint, production build and the calendar interaction suite pass. The added week-strip test covers Monday-first dates across a year boundary and forwards both date selection and week navigation. Browser checks used actual UI components with synthetic records and writes disabled: 320×740, 390×844 and 1440×1000; no page horizontal overflow. At 390×844, the time grid starts around 222 px and has about 622 px of height. Verified date selection, Today, search/filter, view selection, month/year navigation, event-creation review, information-panel open/close and desktop week controls. Production authentication and stored calendar data were not changed.

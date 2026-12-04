@@ -4,6 +4,8 @@ import { collection, onSnapshot, orderBy, query, where } from "firebase/firestor
 import { auth, db } from "../../firebase/firebase";
 
 import CalendarHeader from "./CalendarHeader";
+import MobileWeekStrip from "./MobileWeekStrip";
+import { CalendarDays, X } from "lucide-react";
 import CalendarHeaderRow from "./CalendarHeaderRow";
 import CalendarBody from "./CalendarBody";
 import RightSidebar from "./RightSidebar";
@@ -146,10 +148,10 @@ function WeekView({ highlightedTaskId }) {
   }
 
   return (
-    <div className="calendar-page space-y-4">
+    <div className={`calendar-page calendar-${view}-mode space-y-4`}>
       {syncError && <p role="alert" className="rounded-xl bg-red-50 p-4 text-red-600">{syncError}</p>}
-      <div className="flex flex-col xl:flex-row gap-6 items-start">
-      <div className="ui-panel w-full min-w-0 flex-1 p-0">
+      <div className="calendar-workspace flex flex-col xl:flex-row gap-6 items-start">
+      <div className="calendar-main ui-panel w-full min-w-0 flex-1 p-0">
         <CalendarHeader
           currentWeek={currentWeek}
           selectedDate={selectedDate} view={view} onView={setView} kind={kind} onKind={setKind}
@@ -161,14 +163,16 @@ function WeekView({ highlightedTaskId }) {
           onCreate={() => createEvent()}
         />
 
+        {(view === "day" || view === "agenda") && <MobileWeekStrip selectedDate={selectedDate} onSelectDate={openDay} onMoveWeek={direction => setSelectedDate(date => shiftCalendarDate(date, "week", direction))} />}
+        {view === "day" && <h2 className="calendar-mobile-date">{["Chủ nhật", "Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7"][selectedDate.getDay()]} – {selectedDate.getDate()} tháng {selectedDate.getMonth() + 1}, {selectedDate.getFullYear()}</h2>}
         <p className="calendar-instructions px-6 py-2 text-sm text-gray-600" role="status"><span className="calendar-help-full">{search
           ? `Đang lọc lịch theo “${search}”.`
           : view === "month" ? "Bấm ngày để xem chi tiết; bấm dấu + để tạo sự kiện." : view === "agenda" ? "Bấm công việc hoặc sự kiện để mở chi tiết; dùng Tạo mới để thêm lịch." : "Bấm ô giờ trống để tạo sự kiện; bấm công việc hoặc sự kiện để mở chi tiết."}</span><span className="calendar-help-short">{search ? `Đang lọc: “${search}”` : view === "month" ? "Bấm ngày để xem lịch chi tiết." : view === "agenda" ? "Lịch sắp xếp theo ngày." : "Bấm ô trống để thêm sự kiện."}</span></p>
 
         {view === "month" ? <MonthView selectedDate={selectedDate} tasks={visibleTasks} events={visibleEvents} onSelectDay={openDay} onCreate={createEvent} onOpenEvent={setEditingEvent} />
           : view === "agenda" ? <AgendaView currentWeek={currentWeek} tasks={visibleTasks} events={visibleEvents} onCreate={createEvent} onOpenEvent={setEditingEvent} />
-          : <div className="overflow-x-auto rounded-b-[20px]">
-            <div style={{ minWidth: dayCount === 1 ? 0 : 700 }}>
+          : <div className="calendar-time-viewport overflow-x-auto rounded-b-[20px]">
+            <div className="calendar-time-inner" style={{ minWidth: dayCount === 1 ? 0 : 700 }}>
               <CalendarHeaderRow currentWeek={timeStart} dayCount={dayCount} selectedDate={selectedDate} onSelectDate={setSelectedDate} />
               <CalendarBody key={`${view}:${toIsoDate(timeStart)}:${scrollRequest}`} tasks={visibleTasks} events={visibleEvents} currentWeek={timeStart} dayCount={dayCount} highlightedTaskId={highlightedTaskId} onCreate={createEvent} onOpenEvent={setEditingEvent} />
             </div>
@@ -177,10 +181,12 @@ function WeekView({ highlightedTaskId }) {
       <div className="calendar-sidebar">
         <button type="button" className="calendar-sidebar-toggle" aria-expanded={sidebarOpen} aria-controls="calendar-day-info" onClick={() => setSidebarOpen(value => !value)}>{sidebarOpen ? "Ẩn thông tin trong ngày" : "Xem lịch tháng & tiến độ"}<span aria-hidden="true">{sidebarOpen ? "−" : "+"}</span></button>
         <div id="calendar-day-info" className="calendar-sidebar-body" data-open={sidebarOpen}>
+          <button type="button" className="calendar-sidebar-close" aria-label="Đóng thông tin lịch" onClick={() => setSidebarOpen(false)}><X size={20} /></button>
       <RightSidebar view={view} tasks={tasks} events={calendarEvents} currentWeek={currentWeek} selectedDate={selectedDate} onSelectDate={setSelectedDate} />
         </div>
       </div>
       </div>
+      <div className="calendar-mobile-dock"><button type="button" onClick={goToday}>Hôm nay</button><button type="button" aria-label="Lịch tháng và tiến độ" aria-expanded={sidebarOpen} aria-controls="calendar-day-info" onClick={() => setSidebarOpen(value => !value)}><CalendarDays size={23} /></button></div>
       {editingEvent && <CalendarEventDialog event={editingEvent} onClose={() => setEditingEvent(null)} />}
     </div>
   );

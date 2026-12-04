@@ -36,7 +36,7 @@ export function MonthView({ selectedDate, tasks, events, onSelectDay, onCreate, 
 export function AgendaView({ currentWeek, tasks, events, onCreate, onOpenEvent }) {
   const days = calendarDays(currentWeek).map(date => ({ date, items: itemsForDate(date, tasks, events) }));
   if (days.every(day => !day.items.length)) return <p className="p-6 text-gray-600" role="status">Không có công việc hoặc sự kiện phù hợp trong tuần này.</p>;
-  return <div className="p-5 space-y-5" aria-label="Danh sách lịch trong tuần">{days.filter(day => day.items.length > 0).map(({ date, items }) => <section key={toIsoDate(date)}>
+  return <div className="calendar-agenda p-5 space-y-5" aria-label="Danh sách lịch trong tuần">{days.filter(day => day.items.length > 0).map(({ date, items }) => <section key={toIsoDate(date)}>
     <div className="flex items-center justify-between gap-3 mb-2"><h3 className="font-semibold capitalize">{date.toLocaleDateString("vi-VN", { weekday: "long", day: "numeric", month: "numeric" })}</h3><button type="button" className="text-sm text-pink-700" onClick={() => onCreate(toIsoDate(date), "08:00")}>+ Sự kiện</button></div>
     {items.length ? items.map(item => <CalendarItem key={`${item.sourceType}:${item.id}`} item={item} onOpenEvent={onOpenEvent} />) : <p className="text-sm text-gray-600">Chưa có lịch.</p>}
   </section>)}</div>;

@@ -12,6 +12,7 @@ const calls = [];
 let nextResult = () => Promise.resolve({ ok: true, verified: true });
 const mocks = {
   react: React,
+  "lucide-react": { ChevronLeft: () => null, ChevronRight: () => null },
   "react/jsx-runtime": jsxRuntime,
   "react-router-dom": { Link: ({ to, children, ...props }) => React.createElement("a", { href: to, ...props }, children) },
   firebase: { auth: { currentUser: { uid: "calendar-owner" } } },
@@ -178,3 +179,14 @@ renderer = await mount("CurrentTimeLine", {currentWeek:new Date(clockDate.getFul
 assert.equal(renderer.toJSON(),null,"no current-time indicator on another date");
 await act(async()=>renderer.unmount());
 console.log("PASS current-time indicator covers today's day column only and hides on other dates");
+renderer = await mount("MobileWeekStrip", {selectedDate:new Date(2027,0,1),onSelectDate:date=>{chosen=date;},onMoveWeek:direction=>{chosen=direction;}});
+const stripDates = renderer.root.findAllByType("button").filter(node=>node.props["aria-label"]?.startsWith("Chọn ngày trên dải"));
+assert.equal(stripDates.length,7);
+assert.equal(stripDates[0].props["aria-label"],"Chọn ngày trên dải 2026-12-28");
+assert.equal(stripDates[6].props["aria-label"],"Chọn ngày trên dải 2027-01-03");
+await act(async()=>button(renderer,"Chọn ngày trên dải 2026-12-31").props.onClick());
+assert.equal(chosen.getFullYear(),2026); assert.equal(chosen.getDate(),31);
+await act(async()=>button(renderer,"Dải ngày: tuần sau").props.onClick());
+assert.equal(chosen,1);
+await act(async()=>renderer.unmount());
+console.log("PASS mobile Monday-first strip crosses year boundary and forwards date/week actions");
