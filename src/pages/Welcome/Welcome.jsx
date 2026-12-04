@@ -14,7 +14,7 @@ export default function Welcome() {
     <main className="welcome-screen" aria-labelledby="welcome-heading" data-design-node="3:4">
       <img className="welcome-background" src={clouds} alt="" aria-hidden="true" fetchPriority="high" />
       <div className="welcome-brand" aria-label="TamCam" data-design-node="3:10">
-        <img src={mascot} alt="" aria-hidden="true" />
+        <span className="welcome-brand-mascot" aria-hidden="true"><img src={mascot} alt="" /></span>
         <span>TamCam</span>
       </div>
       <div className="welcome-content">
