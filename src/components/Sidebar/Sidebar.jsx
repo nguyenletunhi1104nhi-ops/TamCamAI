@@ -2,7 +2,7 @@ import { NavLink, Link, useNavigate } from "react-router-dom";
 import { signOut } from "firebase/auth";
 import { LayoutDashboard, ListTodo, CalendarDays, FileUp, MessageCircle, ChartNoAxesCombined, UserRound, Plus, LogOut, Settings, Activity, X } from "lucide-react";
 import { auth } from "../../firebase/firebase";
-import TamCamMascot from "../brand/TamCamMascot";
+import BrandContents from "../brand/BrandContents";
 import Button from "../Button/Button";
 
 const menus = [
@@ -27,11 +27,7 @@ export default function Sidebar({ open = false, onClose }) {
     <aside id="app-navigation" aria-label="Điều hướng chính" className={`app-sidebar ${open ? "app-sidebar--open" : ""}`}>
       <Button iconOnly variant="secondary" className="app-sidebar-close" aria-label="Đóng menu" onClick={onClose}><X size={18} /></Button>
       <Link to="/dashboard" onClick={onClose} className="app-brand">
-        <TamCamMascot size="nav" alt="TamCam AI" />
-        <div>
-          <p className="text-xl font-extrabold tracking-tight">TamCam <span className="text-pink-500">AI</span></p>
-          <p className="text-xs text-gray-500 mt-0.5">Trợ lý học tập & công việc</p>
-        </div>
+        <BrandContents />
       </Link>
       <Button to="/create-task" onClick={onClose}><Plus size={18} />Tạo công việc</Button>
       <nav aria-label="Các trang" className="app-nav">

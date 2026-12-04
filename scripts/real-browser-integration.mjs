@@ -40,7 +40,7 @@ try {
   await page.getByRole("button", { name: "Đăng nhập", exact: true }).click();
   await page.waitForURL(/\/(welcome|dashboard)$/);
   if (new URL(page.url()).pathname === "/welcome") {
-    await page.getByRole("link", { name: "Bắt đầu", exact: true }).click();
+    await page.getByRole("slider", { name: "Kéo sang phải để bắt đầu", exact: true }).press("Enter");
   }
   await page.waitForURL("**/dashboard");
   await page.goto(`${baseUrl}/chat`);
