@@ -4,7 +4,7 @@ import * as reopenedTab from "../src/utils/welcomeSession.js?tab=reopened";
 import * as reload from "../src/utils/welcomeSession.js?tab=reload";
 
 const values = new Map();
-const storage = { getItem: (key) => values.get(key), setItem: (key, value) => values.set(key, value) };
+const storage = { getItem: (key) => values.get(key), setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) };
 assert.equal(firstTab.hasEnteredApp("alice", storage), false);
 firstTab.enterApp("alice", storage);
 assert.equal(firstTab.hasEnteredApp("alice", storage), true);
@@ -20,3 +20,8 @@ for (const next of [undefined, "https://example.com", "//example.com", "/welcome
 }
 assert.equal(firstTab.welcomeDestination("/tasks?highlightTaskId=abc#details"), "/tasks?highlightTaskId=abc#details");
 console.log("PASS welcome routing: first entry, reload, reopened tab, account isolation, unavailable storage and safe return paths");
+
+firstTab.leaveApp("alice", storage);
+assert.equal(firstTab.hasEnteredApp("alice", storage), false, "explicit logout clears the in-memory marker");
+assert.equal(reload.hasEnteredApp("alice", storage), false, "explicit logout clears the persisted tab marker");
+console.log("PASS explicit logout resets welcome for the next sign-in");

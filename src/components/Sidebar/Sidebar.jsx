@@ -3,6 +3,7 @@ import { signOut } from "firebase/auth";
 import { LayoutDashboard, ListTodo, CalendarDays, FileUp, MessageCircle, ChartNoAxesCombined, UserRound, Plus, LogOut, Settings, Activity, X } from "lucide-react";
 import { auth } from "../../firebase/firebase";
 import BrandContents from "../brand/BrandContents";
+import { leaveApp } from "../../utils/welcomeSession";
 import Button from "../Button/Button";
 
 const menus = [
@@ -20,7 +21,8 @@ const menus = [
 export default function Sidebar({ open = false, onClose }) {
   const navigate = useNavigate();
   async function handleLogout() {
-    try { await signOut(auth); onClose?.(); navigate("/login"); }
+    const userId = auth.currentUser?.uid;
+    try { await signOut(auth); leaveApp(userId); onClose?.(); navigate("/login"); }
     catch (error) { console.error("Logout error:", error); }
   }
   return (

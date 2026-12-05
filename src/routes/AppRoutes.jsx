@@ -68,7 +68,7 @@ function AppRoutes() {
         <Route path="/task/:id/edit" element={<EditTask />} />
       </Route>
 
-      <Route path="*" element={<Navigate to="/" replace />} />
+      <Route path="*" element={<Navigate to="/dashboard" replace />} />
     </Routes>
   );
 }
