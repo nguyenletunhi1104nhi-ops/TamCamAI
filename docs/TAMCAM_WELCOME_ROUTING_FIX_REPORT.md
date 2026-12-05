@@ -1,0 +1,9 @@
+# Welcome navigation regression fix
+
+The public entry route redirected every signed-in user to /welcome even when that tab had already completed the welcome screen. Unmatched routes also passed through that entry route. The regression was reproduced both by a component/router test (which failed before the fix) and in the existing authenticated browser tab.
+
+GuestRoute now honors the per-user tab marker and goes to Dashboard for an entered session. The welcome screen itself skips to the safe return path when already entered, waits until its user is restored before exposing the slider, and records the known user ID before navigation. Unknown routes go through the protected Dashboard route. Explicit logout clears the marker so a later login can welcome the user again.
+
+Validation: targeted ESLint, production build, welcome-session tests and welcome-navigation router tests pass. Real production browser checks after release 0f74e64 verified root → Dashboard, Dashboard → Calendar → Tasks, Tasks reload, direct /welcome → Dashboard, and a fresh tab → welcome → entry. The original task page was restored, without editing user records or signing the user out.
+
+One new tab reused a cached pre-release HTML document and attempted to import an old missing Dashboard chunk. Its console failure was verified; a fresh-document URL completed the flow correctly. Hosting is therefore configured to revalidate HTML entry documents for extensionless routes and /index.html, retaining normal caching for hashed static assets. Header matching before rewrites follows the official documentation: https://firebase.google.com/docs/hosting/full-config#headers .
