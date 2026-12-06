@@ -120,7 +120,7 @@ function RightSidebar({ tasks = [], events = [], currentWeek, selectedDate, onSe
   }
 
   return (
-    <aside className="w-full xl:w-[280px] shrink-0 space-y-4">
+    <aside className="w-full min-w-0 space-y-4">
       <MiniCalendar key={toIsoDate(selectedDate)} selectedDate={selectedDate} onSelectDate={onSelectDate} />
 
       <section className="ui-panel space-y-4" aria-label="Ưu tiên và tiến độ trong ngày">
