@@ -1,3 +1,5 @@
+import { isTaskActive, isTaskCompleted, taskStatusLabel, taskOccursOn, localDateKey } from "../../utils/taskState";
+import { queryDateRange, shiftDate } from "../../utils/productivityContext.js";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useUserTasks } from "../../hooks/useUserTasks";
@@ -29,9 +31,8 @@ function Task() {
 
   const filteredTasks = useMemo(() => {
     const normalizedSearch = normalizeText(searchTerm);
-    const today = new Date();
-    const todayIso = toIsoDate(today);
-    const weekEnd = addDays(today, 6);
+    const todayIso = localDateKey();
+    const week = queryDateRange("tuần này", todayIso);
 
     return tasks.filter((task) => {
       const taskDate = task.startDate || task.deadline || "";
@@ -41,7 +42,7 @@ function Task() {
           task.description,
           task.category,
           task.priority,
-          task.status,
+          task.status, taskStatusLabel(task),
           ...(task.checklist || []).map((item) => item.title || item),
           ...(task.suggestedSteps || []).map((item) => item.title || item),
         ].join(" ")
@@ -52,19 +53,21 @@ function Task() {
       }
 
       if (activeFilter === "today") {
-        return taskDate === todayIso;
+        return isTaskActive(task) && taskOccursOn(task, todayIso);
       }
 
       if (activeFilter === "week") {
-        return taskDate && taskDate >= todayIso && taskDate <= toIsoDate(weekEnd);
+        if (!isTaskActive(task)) return false;
+        for (let day = week.start; day <= week.end; day = shiftDate(day, 1)) if (taskOccursOn(task, day)) return true;
+        return false;
       }
 
       if (activeFilter === "active") {
-        return !["completed", "done"].includes(normalizeText(task.status));
+        return isTaskActive(task);
       }
 
       if (activeFilter === "completed") {
-        return task.completed || normalizeText(task.status) === "completed";
+        return isTaskCompleted(task);
       }
 
       if (activeFilter === "high") {
@@ -80,7 +83,7 @@ function Task() {
   }, [activeFilter, searchTerm, tasks]);
 
   if (loading) {
-    return <p className="text-gray-500">Đang tải task...</p>;
+    return <p className="text-gray-500">Đang tải công việc...</p>;
   }
 
   if (error) return <TaskSyncError error={error} onRetry={retry} />;
@@ -152,19 +155,6 @@ function normalizeText(value) {
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/\s+/g, " ")
     .trim();
-}
-
-function toIsoDate(date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function addDays(date, days) {
-  const nextDate = new Date(date);
-  nextDate.setDate(nextDate.getDate() + days);
-  return nextDate;
 }
 
 export default Task;

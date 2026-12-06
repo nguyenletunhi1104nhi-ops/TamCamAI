@@ -1,3 +1,4 @@
+import { taskStatusLabel, getTaskStatus } from "../../utils/taskState";
 import { Link } from "react-router-dom";
 import { FiCalendar, FiFlag, FiBookOpen } from "react-icons/fi";
 
@@ -58,10 +59,10 @@ function TaskCard({ task, highlighted = false }) {
 
         <span
           className={`shrink-0 px-4 py-2 rounded-full text-sm font-semibold ${
-            statusStyle[task.status] || "bg-gray-50 text-gray-500"
+            statusStyle[{todo:"To do",in_progress:"In Progress",completed:"Completed",cancelled:"Cancelled"}[getTaskStatus(task)]] || "bg-gray-50 text-gray-500"
           }`}
         >
-          {task.status}
+          {taskStatusLabel(task)}
         </span>
       </div>
 

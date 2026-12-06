@@ -1,8 +1,9 @@
-import { isTaskActive, toIsoDate } from "../../utils/scheduleUtils";
+import { isTaskCompleted, isTaskCancelled } from "../../utils/taskState";
+import { toIsoDate } from "../../utils/scheduleUtils";
 export default function ProgressCard({ tasks = [], selectedDate, embedded = false }) {
   const iso = toIsoDate(selectedDate);
-  const selected = tasks.filter((task) => (task.startDate || task.deadline) === iso);
-  const completed = selected.filter((task) => !isTaskActive(task)).length;
+  const selected = tasks.filter((task) => !isTaskCancelled(task) && (task.startDate || task.deadline) === iso);
+  const completed = selected.filter(isTaskCompleted).length;
   const percent = selected.length ? Math.round(completed / selected.length * 100) : 0;
   return (
     <section className={embedded ? "" : "ui-panel"}>

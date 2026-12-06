@@ -1,6 +1,9 @@
+import { uiLabel } from "../../utils/uiLabels";
+import { updateUserTask } from "../../services/taskMutations";
+import { getTaskStatus, TASK_STATUS_LABELS } from "../../utils/taskState";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { doc, getDoc, serverTimestamp, updateDoc } from "firebase/firestore";
+import { doc, getDoc } from "firebase/firestore";
 
 import { auth, db } from "../../firebase/firebase";
 
@@ -62,7 +65,7 @@ function EditTask() {
           return;
         }
 
-        setTask(taskData);
+        setTask({ ...taskData, status: getTaskStatus(taskData) });
         setChecklist(getInitialChecklist(taskData));
       } catch (error) {
         console.error("Get task error:", error);
@@ -143,9 +146,7 @@ function EditTask() {
     try {
       setSaving(true);
 
-      const taskRef = doc(db, "tasks", id);
-
-      await updateDoc(taskRef, {
+      await updateUserTask(id, {
         title: task.title?.trim() || "",
         description: task.description || "",
         category: task.category || "Personal",
@@ -157,11 +158,9 @@ function EditTask() {
         estimate: task.estimate || "",
         reminder: task.reminder || "Không nhắc",
         assignee: task.assignee || "",
-        status: task.status || "To do",
-        completed: task.status === "Completed",
+        status: task.status || "todo",
         checklist: cleanedChecklist,
         suggestedSteps: cleanedChecklist.map((item) => item.title),
-        updatedAt: serverTimestamp(),
       });
 
       alert("Đã cập nhật nhiệm vụ!");
@@ -191,7 +190,7 @@ function EditTask() {
         <div className="mb-8 flex flex-col gap-2">
           <h1 className="text-3xl font-bold">Chỉnh sửa nhiệm vụ</h1>
           <p className="text-gray-500">
-            Cập nhật tên task, mô tả, lịch nhắc và checklist do TamCam AI gợi ý.
+            Cập nhật tên công việc, mô tả, lịch nhắc và danh sách bước do TamCam AI gợi ý.
           </p>
         </div>
 
@@ -205,7 +204,7 @@ function EditTask() {
               type="text"
               value={task.title || ""}
               onChange={(event) => updateField("title", event.target.value)}
-              className="w-full border border-pink-100 rounded-2xl px-4 py-3 outline-none focus:border-pink-400"
+              className="w-full border border-gray-200 rounded-2xl px-4 py-3 outline-none focus:border-pink-400"
               maxLength={90}
             />
           </div>
@@ -216,7 +215,7 @@ function EditTask() {
             <textarea
               value={task.description || ""}
               onChange={(event) => updateField("description", event.target.value)}
-              className="w-full min-h-40 resize-y border border-pink-100 rounded-2xl px-4 py-3 leading-7 outline-none focus:border-pink-400"
+              className="w-full min-h-40 resize-y border border-gray-200 rounded-2xl px-4 py-3 leading-7 outline-none focus:border-pink-400"
             />
           </div>
 
@@ -243,7 +242,7 @@ function EditTask() {
             />
 
             <FieldInput
-              label="Deadline"
+              label="Hạn hoàn thành"
               type="date"
               value={task.deadline || ""}
               onChange={(value) => updateField("deadline", value)}
@@ -265,9 +264,9 @@ function EditTask() {
 
             <FieldSelect
               label="Trạng thái"
-              value={task.status || "To do"}
+              value={task.status || "todo"}
               onChange={(value) => updateField("status", value)}
-              options={["To do", "In Progress", "Completed"]}
+              options={Object.entries(TASK_STATUS_LABELS).map(([value, label]) => ({ value, label }))}
             />
 
             <FieldSelect
@@ -284,12 +283,12 @@ function EditTask() {
             />
           </div>
 
-          <div className="rounded-3xl border border-pink-100 bg-pink-50 p-5">
+          <div className="rounded-2xl border border-gray-200 bg-gray-50 p-5">
             <div className="mb-4 flex items-center justify-between gap-3">
               <div>
-                <h2 className="text-lg font-semibold">Checklist</h2>
+                <h2 className="text-lg font-semibold">Danh sách bước</h2>
                 <p className="text-sm text-gray-500 mt-1">
-                  Các bước này sẽ hiện trong Task Detail và có thể tick hoàn thành.
+                  Các bước này sẽ hiện trong Công việc Detail và có thể tick hoàn thành.
                 </p>
               </div>
 
@@ -304,7 +303,7 @@ function EditTask() {
 
             {checklist.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-pink-200 bg-white p-4 text-sm text-gray-500">
-                Chưa có checklist. Bạn có thể thêm từng bước để task dễ làm hơn.
+                Chưa có danh sách bước. Bạn có thể thêm từng bước để công việc dễ làm hơn.
               </div>
             ) : (
               <div className="space-y-3">
@@ -328,14 +327,14 @@ function EditTask() {
                       onChange={(event) =>
                         updateChecklistItem(index, event.target.value)
                       }
-                      className="min-w-0 flex-1 rounded-2xl border border-pink-100 bg-white px-4 py-3 outline-none focus:border-pink-400"
+                      className="min-w-0 flex-1 rounded-2xl border border-gray-200 bg-white px-4 py-3 outline-none focus:border-pink-400"
                       placeholder={`Bước ${index + 1}`}
                     />
 
                     <button
                       type="button"
                       onClick={() => removeChecklistItem(index)}
-                      className="h-11 w-11 rounded-2xl border border-pink-100 bg-white text-gray-500 hover:bg-pink-100"
+                      className="h-11 w-11 rounded-2xl border border-gray-200 bg-white text-gray-500 hover:bg-pink-100"
                       title="Xóa bước"
                     >
                       -
@@ -377,7 +376,7 @@ function FieldInput({ label, type, value, onChange }) {
         type={type}
         value={value || ""}
         onChange={(event) => onChange(event.target.value)}
-        className="w-full border border-pink-100 rounded-2xl px-4 py-3 outline-none focus:border-pink-400"
+        className="w-full border border-gray-200 rounded-2xl px-4 py-3 outline-none focus:border-pink-400"
       />
     </div>
   );
@@ -390,10 +389,10 @@ function FieldSelect({ label, value, onChange, options }) {
       <select
         value={value || options[0]}
         onChange={(event) => onChange(event.target.value)}
-        className="w-full border border-pink-100 rounded-2xl px-4 py-3 outline-none focus:border-pink-400"
+        className="w-full border border-gray-200 rounded-2xl px-4 py-3 outline-none focus:border-pink-400"
       >
         {options.map((option) => (
-          <option key={option}>{option}</option>
+          <option key={option.value || option} value={option.value || option}>{uiLabel(option.label || option)}</option>
         ))}
       </select>
     </div>

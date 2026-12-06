@@ -1,3 +1,4 @@
+import { taskStatusLabel, getTaskStatus } from "../../utils/taskState";
 import { ArrowLeft } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 
@@ -53,10 +54,10 @@ function TaskHeader({ task }) {
 
           <span
             className={`px-4 py-2 rounded-full text-sm font-semibold ${
-              statusStyle[task?.status] || "bg-gray-100 text-gray-600"
+              statusStyle[{todo:"To do",in_progress:"In Progress",completed:"Completed",cancelled:"Cancelled"}[getTaskStatus(task)]] || "bg-gray-100 text-gray-600"
             }`}
           >
-            {task?.status || "Chưa có"}
+            {taskStatusLabel(task)}
           </span>
         </div>
       </div>

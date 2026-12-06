@@ -1,3 +1,5 @@
+import StateMessage from "../../components/ui/StateMessage";
+import { localDateKey, summarizeTasks, isTaskCompleted, taskOccursOn } from "../../utils/taskState";
 import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { useUserTasks } from "../../hooks/useUserTasks";
@@ -9,38 +11,19 @@ import ScheduleCard from "../../components/dashboard/ScheduleCard";
 import AISuggestionCard from "../../components/dashboard/AISuggestionCard";
 import WeeklyProgress from "../../components/dashboard/WeeklyProgress";
 
-function getLocalDateString(date = new Date()) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-
-  return `${year}-${month}-${day}`;
-}
-
-function isCompleted(task) {
-  return (
-    task.completed === true ||
-    task.status === "Completed" ||
-    task.status === "Hoàn thành"
-  );
-}
-
 function Dashboard() {
   const { tasks, loading, error, retry } = useUserTasks();
 
   const dashboardData = useMemo(() => {
-    const today = getLocalDateString();
-    const completedTasks = tasks.filter(isCompleted);
-    const pendingTasks = tasks.filter((task) => !isCompleted(task));
+    const today = localDateKey();
+    const summary = summarizeTasks(tasks, today);
+    const completedTasks = summary.completed;
+    const pendingTasks = summary.active;
     const todayTasks = pendingTasks.filter(
-      (task) => task.deadline === today || task.startDate === today
+      (task) => taskOccursOn(task, today)
     );
-    const overdueTasks = pendingTasks.filter(
-      (task) => task.deadline && task.deadline < today
-    );
-    const unscheduledTasks = pendingTasks.filter(
-      (task) => !task.deadline && !task.startDate
-    );
+    const overdueTasks = summary.overdue;
+    const unscheduledTasks = summary.unscheduled;
     const upcomingTasks = [...pendingTasks]
       .filter((task) => task.deadline || task.startDate)
       .sort((taskA, taskB) =>
@@ -63,13 +46,11 @@ function Dashboard() {
 
   if (loading) {
     return (
-      <div className="ui-panel text-gray-500">
-        Đang tải Dashboard...
-      </div>
+      <div className="dashboard-page"><div className="dashboard-layout"><StateMessage variant="loading" title="Đang tải tổng quan..." /><AISuggestionCard loading /></div></div>
     );
   }
 
-  if (error) return <TaskSyncError error={error} onRetry={retry} />;
+  if (error) return <div className="dashboard-page"><div className="dashboard-layout"><TaskSyncError error={error} onRetry={retry} /><AISuggestionCard error={error} onRetry={retry} /></div></div>;
 
   return (
     <div className="ui-stack">
@@ -141,7 +122,7 @@ function Dashboard() {
                     deadline={task.deadline || task.startDate}
                     priority={task.priority}
                     status={task.status}
-                    progress={task.completed ? 100 : task.progress || 0}
+                    progress={isTaskCompleted(task) ? 100 : task.progress || 0}
                   />
                 ))}
               </div>

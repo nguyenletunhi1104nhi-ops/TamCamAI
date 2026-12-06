@@ -1,4 +1,6 @@
-function TaskCard({ title, subject, deadline, priority, status, progress = 0 }) {
+import { Link } from "react-router-dom";
+import { isTaskCompleted } from "../../utils/taskState";
+function TaskCard({ id, title, subject, deadline, priority, status, progress = 0 }) {
   const priorityTone =
     priority === "Cao" || priority === "High"
       ? "bg-pink-100 text-pink-600"
@@ -6,10 +8,10 @@ function TaskCard({ title, subject, deadline, priority, status, progress = 0 }) 
       ? "bg-orange-100 text-orange-600"
       : "bg-green-100 text-green-600";
 
-  const displayProgress = progress || (status === "Completed" ? 100 : 0);
+  const displayProgress = progress || (isTaskCompleted({status}) ? 100 : 0);
 
   return (
-    <div className="bg-white border border-pink-100 rounded-2xl p-4 flex items-center justify-between hover:shadow-md hover:shadow-pink-100 transition">
+    <Link aria-label={`Mở chi tiết công việc ${title}`} to={`/task/${encodeURIComponent(id)}`} className="focus-visible:outline-2 focus-visible:outline-pink-500 active:bg-pink-50 bg-white border border-pink-100 rounded-2xl p-4 flex items-center justify-between hover:shadow-md hover:shadow-pink-100 transition">
       <div className="flex items-center gap-4 min-w-0">
         <div className="w-14 h-14 rounded-2xl bg-pink-50 text-pink-500 flex items-center justify-center text-2xl flex-shrink-0">
           📖
@@ -31,7 +33,7 @@ function TaskCard({ title, subject, deadline, priority, status, progress = 0 }) 
       <div className="w-14 h-14 rounded-full border-4 border-pink-100 flex items-center justify-center text-sm font-semibold text-gray-700 flex-shrink-0">
         {displayProgress}%
       </div>
-    </div>
+    </Link>
   );
 }
 

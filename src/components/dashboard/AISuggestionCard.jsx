@@ -1,48 +1,18 @@
+import { isTaskActive, localDateKey, isTaskOverdue, taskOccursOn, taskPriorityRank } from "../../utils/taskState";
 import { Link } from "react-router-dom";
 import { AlertTriangle, CalendarPlus, CheckCircle2, Sparkles } from "lucide-react";
-import TamCamMascot from "../brand/TamCamMascot";
-
-function getToday() {
-  const date = new Date();
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-
-  return `${year}-${month}-${day}`;
-}
-
-function normalizeText(value) {
-  return String(value || "")
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/đ/g, "d")
-    .replace(/[\u0300-\u036f]/g, "")
-    .trim();
-}
-
-function isActive(task) {
-  const status = normalizeText(task.status);
-  return task.completed !== true && status !== "completed" && status !== "hoan thanh";
-}
-
-function priorityRank(task) {
-  const priority = normalizeText(task.priority);
-
-  if (priority.includes("cao") || priority.includes("high")) return 3;
-  if (priority.includes("trung") || priority.includes("medium")) return 2;
-  return 1;
-}
+import DashboardSection from "./DashboardSection";
 
 function buildInsight(tasks) {
-  const today = getToday();
-  const activeTasks = tasks.filter(isActive);
+  const today = localDateKey();
+  const activeTasks = tasks.filter(isTaskActive);
   const overdueTasks = activeTasks
-    .filter((task) => task.deadline && task.deadline < today)
+    .filter((task) => isTaskOverdue(task, today))
     .sort((first, second) => first.deadline.localeCompare(second.deadline));
   const todayTasks = activeTasks
-    .filter((task) => task.deadline === today || task.startDate === today)
+    .filter((task) => taskOccursOn(task, today))
     .sort((first, second) => {
-      const priorityDiff = priorityRank(second) - priorityRank(first);
+      const priorityDiff = taskPriorityRank(second) - taskPriorityRank(first);
       if (priorityDiff !== 0) return priorityDiff;
       return String(first.startTime || "23:59").localeCompare(
         String(second.startTime || "23:59")
@@ -52,11 +22,11 @@ function buildInsight(tasks) {
     (task) => !task.deadline && !task.startDate
   );
   const upcomingTasks = activeTasks
-    .filter((task) => task.deadline && task.deadline > today)
+    .filter((task) => (task.deadline || task.startDate) > today)
     .sort((first, second) => {
-      const dateDiff = first.deadline.localeCompare(second.deadline);
+      const dateDiff = (first.deadline || first.startDate).localeCompare(second.deadline || second.startDate);
       if (dateDiff !== 0) return dateDiff;
-      return priorityRank(second) - priorityRank(first);
+      return taskPriorityRank(second) - taskPriorityRank(first);
     });
 
   if (overdueTasks.length > 0) {
@@ -66,11 +36,11 @@ function buildInsight(tasks) {
       title: "Có việc đang quá hạn",
       message: `Ưu tiên xử lý "${overdueTasks[0].title}" trước, vì đã quá hạn từ ${overdueTasks[0].deadline}.`,
       bullets: [
-        `Quá hạn: ${overdueTasks.length} task`,
-        todayTasks.length ? `Hôm nay còn ${todayTasks.length} task cần chú ý` : "Sau đó rà lại lịch hôm nay",
-        unscheduledTasks.length ? `${unscheduledTasks.length} task chưa có lịch` : "Các task chính đã có lịch",
+        `Quá hạn: ${overdueTasks.length} công việc`,
+        todayTasks.length ? `Hôm nay còn ${todayTasks.length} công việc cần chú ý` : "Sau đó rà lại lịch hôm nay",
+        unscheduledTasks.length ? `${unscheduledTasks.length} công việc chưa có lịch` : "Các công việc đều đã có ngày",
       ],
-      actionLabel: "Xem task quá hạn",
+      actionLabel: "Xem công việc quá hạn",
       actionPath: "/tasks",
     };
   }
@@ -82,13 +52,13 @@ function buildInsight(tasks) {
       title: "Nên làm việc quan trọng nhất trước",
       message: `Bắt đầu với "${todayTasks[0].title}"${
         todayTasks[0].startTime ? ` lúc ${todayTasks[0].startTime}` : ""
-      }. Đây là task đáng ưu tiên nhất hôm nay.`,
+      }. Đây là công việc đáng ưu tiên nhất hôm nay.`,
       bullets: [
-        `Hôm nay có ${todayTasks.length} task`,
-        todayTasks.some((task) => priorityRank(task) === 3)
-          ? "Có task ưu tiên cao"
-          : "Chưa có task ưu tiên cao",
-        unscheduledTasks.length ? `${unscheduledTasks.length} task chưa có lịch` : "Không có task bỏ trống lịch",
+        `Hôm nay có ${todayTasks.length} công việc`,
+        todayTasks.some((task) => taskPriorityRank(task) === 3)
+          ? "Có công việc ưu tiên cao"
+          : "Chưa có công việc ưu tiên cao",
+        unscheduledTasks.length ? `${unscheduledTasks.length} công việc chưa có lịch` : "Các công việc đều đã có ngày",
       ],
       actionLabel: "Mở lịch hôm nay",
       actionPath: "/calendar",
@@ -99,16 +69,16 @@ function buildInsight(tasks) {
     return {
       tone: "schedule",
       icon: CalendarPlus,
-      title: "Có task chưa được xếp lịch",
+      title: "Có công việc chưa được xếp lịch",
       message: `Bạn nên xếp lịch cho "${unscheduledTasks[0].title}" để Tấm Cám nhắc đúng thời điểm.`,
       bullets: [
-        `${unscheduledTasks.length} task chưa có ngày/giờ`,
+        `${unscheduledTasks.length} công việc chưa có ngày`,
         upcomingTasks.length
-          ? `Deadline gần nhất: ${upcomingTasks[0].deadline}`
-          : "Chưa có deadline gần",
+          ? `Hạn hoàn thành gần nhất: ${upcomingTasks[0].deadline || upcomingTasks[0].startDate}`
+          : "Chưa có hạn hoàn thành gần",
         "Xếp lịch giúp Dashboard và Calendar chính xác hơn",
       ],
-      actionLabel: "Xem danh sách task",
+      actionLabel: "Xem danh sách công việc",
       actionPath: "/tasks",
     };
   }
@@ -117,10 +87,10 @@ function buildInsight(tasks) {
     return {
       tone: "ready",
       icon: CheckCircle2,
-      title: "Hôm nay khá thoáng",
-      message: `Bạn có thể chuẩn bị trước cho "${upcomingTasks[0].title}", hạn ${upcomingTasks[0].deadline}.`,
+      title: "Có công việc sắp đến hạn",
+      message: `Bạn có thể chuẩn bị trước cho "${upcomingTasks[0].title}", hạn ${upcomingTasks[0].deadline || upcomingTasks[0].startDate}.`,
       bullets: [
-        `Có ${upcomingTasks.length} task sắp tới`,
+        `Có ${upcomingTasks.length} công việc sắp tới`,
         "Nên làm trước phần khó hoặc cần nhiều thời gian",
         "Có thể hỏi AI để chia nhỏ checklist",
       ],
@@ -129,63 +99,45 @@ function buildInsight(tasks) {
     };
   }
 
+  if (activeTasks.length) return {
+    icon: CalendarPlus,
+    title: "Cần rà lại kế hoạch công việc",
+    message: `Còn ${activeTasks.length} công việc đang chờ. Kiểm tra ngày bắt đầu và hạn hoàn thành để cập nhật kế hoạch.`,
+    bullets: ["Chỉ dựa trên ngày và trạng thái đang lưu"],
+    actionLabel: "Xem danh sách công việc", actionPath: "/tasks",
+  };
+
   return {
     tone: "empty",
     icon: CheckCircle2,
-    title: "Không có việc gấp",
-    message: "Bạn đang khá nhẹ lịch. Đây là thời điểm tốt để thêm kế hoạch mới hoặc upload tài liệu cần xử lý.",
+    title: "Không còn công việc đang chờ",
+    message: "Các công việc hiện có đã hoàn thành hoặc được hủy. Bạn có thể thêm kế hoạch mới khi cần.",
     bullets: [
-      "Chưa có task đang chờ",
-      "Có thể tạo task mới bằng ngôn ngữ tự nhiên",
+      "Chưa có công việc đang chờ",
+      "Có thể tạo công việc mới bằng ngôn ngữ tự nhiên",
       "Upload tài liệu để AI phân tích và gợi ý việc cần làm",
     ],
-    actionLabel: "Tạo task mới",
+    actionLabel: "Tạo công việc mới",
     actionPath: "/create-task",
   };
 }
 
-function AISuggestionCard({ tasks = [] }) {
-  const insight = buildInsight(tasks);
-  const Icon = insight.icon;
-
-  return (
-    <div className="ui-panel">
-      <div className="flex items-center gap-2 mb-5">
-        <Sparkles size={20} className="text-pink-500" />
-        <h2 className="text-lg font-semibold">Gợi ý từ AI</h2>
-      </div>
-
-      <div className="bg-pink-50 rounded-2xl p-5">
-        <div className="flex gap-4">
-          <TamCamMascot size="feature" />
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <Icon size={18} className="text-pink-500 shrink-0" />
-              <p className="font-bold text-gray-900">{insight.title}</p>
-            </div>
-
-            <p className="text-gray-700 leading-7 mt-3">{insight.message}</p>
-
-            <ul className="mt-4 space-y-2 text-sm text-gray-600">
-              {insight.bullets.map((bullet) => (
-                <li key={bullet} className="flex gap-2">
-                  <span className="mt-2 w-1.5 h-1.5 rounded-full bg-pink-400 shrink-0" />
-                  <span>{bullet}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
-
-        <Link
-          to={insight.actionPath}
-          className="mt-6 block text-center w-full border border-pink-300 text-pink-600 hover:bg-pink-100 py-3 rounded-xl font-semibold transition"
-        >
-          {insight.actionLabel}
-        </Link>
-      </div>
+function AISuggestionCard({ tasks = [], loading = false, error = "", onRetry }) {
+  const insight = !loading && !error && tasks.length ? buildInsight(tasks) : null;
+  const Icon = insight?.icon;
+  return <DashboardSection className="dashboard-suggestions" title="Gợi ý công việc" description="Theo quy tắc từ dữ liệu công việc.">
+    {loading ? <p role="status" className="dashboard-empty">Đang tải dữ liệu để gợi ý...</p>
+      : error ? <div role="alert" className="dashboard-error"><p>Chưa thể tạo gợi ý vì dữ liệu chưa được đồng bộ.</p>{onRetry && <button type="button" onClick={onRetry}>Thử lại</button>}</div>
+      : !insight ? <p className="dashboard-empty">Chưa có công việc để gợi ý. Thêm công việc đầu tiên để bắt đầu.</p>
+      : <>
+        <h3 className="dashboard-insight-title"><Icon size={18} aria-hidden="true" />{insight.title}</h3>
+        <p className="dashboard-insight-message">{insight.message}</p>
+        <details className="dashboard-insight-details"><summary>Xem thêm căn cứ</summary><ul>{[...new Set(insight.bullets)].map(bullet => <li key={bullet}>{bullet}</li>)}</ul></details>
+      </>}
+    <div className="dashboard-insight-actions">
+      {!loading && !error && <Link to={insight?.actionPath || "/create-task"} className="ui-button ui-button--secondary">{insight?.actionLabel || "Tạo công việc đầu tiên"}</Link>}
+      {insight?.actionPath !== "/chat" && <Link to="/chat" className="ui-button ui-button--primary">Hỏi AI về công việc</Link>}
     </div>
-  );
+  </DashboardSection>;
 }
-
 export default AISuggestionCard;

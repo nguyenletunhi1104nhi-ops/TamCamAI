@@ -1,7 +1,9 @@
+import StateMessage from "../../components/ui/StateMessage";
+import { useAuthUser } from "../../hooks/useAuthUser";
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
-import { doc, getDoc } from "firebase/firestore";
-import { auth, db } from "../../firebase/firebase";
+import { doc, onSnapshot } from "firebase/firestore";
+import { db } from "../../firebase/firebase";
 
 import TaskHeader from "../../components/taskDetail/TaskHeader";
 import TaskInfo from "../../components/taskDetail/TaskInfo";
@@ -11,48 +13,29 @@ import ActionButtons from "../../components/taskDetail/ActionButtons";
 
 function TaskDetail() {
   const { id } = useParams();
+  const user = useAuthUser();
 
   const [task, setTask] = useState(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    async function fetchTask() {
-      try {
-        const taskRef = doc(db, "tasks", id);
-        const taskSnap = await getDoc(taskRef);
-
-        if (!taskSnap.exists()) {
-          setTask(null);
-          return;
-        }
-
-        const data = {
-          id: taskSnap.id,
-          ...taskSnap.data(),
-        };
-
-        if (data.userId !== auth.currentUser?.uid) {
-          setTask(null);
-          return;
-        }
-
-        setTask(data);
-      } catch (error) {
-        console.error("Get task detail error:", error);
-      } finally {
-        setLoading(false);
-      }
-    }
-
-    fetchTask();
-  }, [id]);
+    setLoading(true);
+    setTask(null);
+    if (user === undefined) return;
+    if (!user) { setLoading(false); return; }
+    return onSnapshot(doc(db, "tasks", id), snapshot => {
+      const data = snapshot.exists() ? { ...snapshot.data(), id: snapshot.id } : null;
+      setTask(data?.userId === user.uid ? data : null);
+      setLoading(false);
+    }, () => { setTask(null); setLoading(false); });
+  }, [id, user]);
 
   if (loading) {
-    return <p className="text-gray-500">Đang tải chi tiết task...</p>;
+    return <StateMessage variant="loading" title="Đang tải chi tiết công việc..." />;
   }
 
   if (!task) {
-    return <p className="text-red-500">Không tìm thấy task.</p>;
+    return <p className="text-red-500">Không tìm thấy công việc.</p>;
   }
 
   return (

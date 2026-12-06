@@ -1,14 +1,7 @@
 import TaskBlock from "./TaskBlock";
 import { calendarDays } from "../../utils/calendarViewUtils";
 import { toIsoDate } from "../../utils/scheduleUtils";
-
-function getWeekEnd(currentWeek, dayCount = 7) {
-  const weekEnd = new Date(currentWeek);
-  weekEnd.setDate(weekEnd.getDate() + dayCount - 1);
-  weekEnd.setHours(23, 59, 59, 999);
-
-  return weekEnd;
-}
+import { dailySchedule } from "../../utils/dailySchedule";
 
 function addOneHour(time) {
   const [hour, minute] = time.split(":").map(Number);
@@ -90,64 +83,14 @@ function TaskLayer({ tasks = [], events: calendarEvents = [], currentWeek, dayCo
     return null;
   }
 
-  const weekStart = new Date(currentWeek);
-  weekStart.setHours(0, 0, 0, 0);
-
-  const weekEnd = getWeekEnd(currentWeek, dayCount);
-
-  const dateKeys = calendarDays(currentWeek, dayCount).map(toIsoDate);
-  const taskEvents = tasks
-    .filter((task) => {
-      if (!task.startDate || !task.startTime) {
-        return false;
-      }
-
-      const [year, month, day] = task.startDate
-        .split("-")
-        .map(Number);
-
-      const taskDate = new Date(year, month - 1, day);
-      taskDate.setHours(0, 0, 0, 0);
-
-      return taskDate >= weekStart && taskDate <= weekEnd;
-    })
-    .map((task) => ({
-      id: task.id,
-      title: task.title,
-      description: task.description,
-      day: dateKeys.indexOf(task.startDate),
-      start: task.startTime,
-      end: task.endTime || addOneHour(task.startTime),
-      priority: task.priority,
-      status: task.status,
-      category: task.category,
-      sourceType: "task",
-    }));
-  const standaloneEvents = calendarEvents.flatMap((event) => {
-    if (!event.startDate || !event.startTime) return [];
-    return Array.from({ length: dayCount }, (_, day) => {
-      const date = new Date(currentWeek);
-      date.setDate(date.getDate() + day);
-      const iso = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-      if (iso < event.startDate || iso > (event.endDate || event.startDate)) return null;
-      return {
-      id: event.id,
-      viewKey: `${event.id}:${iso}`,
-      title: event.title,
-      description: event.description,
-      day,
-      start: iso === event.startDate ? event.startTime : "00:00",
-      end: iso === (event.endDate || event.startDate) ? event.endTime || addOneHour(event.startTime) : "24:00",
-      priority: event.priority,
-      status: event.status,
-      category: event.category,
-      sourceType: "calendarEvent",
-      taskId: event.taskId,
-      originalEvent: event,
-      };
-    }).filter(Boolean);
-  });
-  const positionedEvents = markOverlaps([...taskEvents, ...standaloneEvents]);
+  const combined = calendarDays(currentWeek, dayCount).flatMap((date, day) =>
+    dailySchedule(toIsoDate(date), tasks, calendarEvents, { scheduledOnly: true }).filter(item => !item.allDay).map(item => ({
+      ...item, day, viewKey: `${item.sourceType}:${item.id}:${toIsoDate(date)}`,
+      start: item.startTime,
+      end: item.endTime || addOneHour(item.startTime),
+    }))
+  );
+  const positionedEvents = markOverlaps(combined);
 
   return (
     <div className="absolute inset-0 pointer-events-none">

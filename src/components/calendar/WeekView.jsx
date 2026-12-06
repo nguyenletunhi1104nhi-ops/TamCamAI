@@ -1,7 +1,7 @@
+import { UI_BREAKPOINTS } from "../../utils/uiTokens";
+import { useUserTasks } from "../../hooks/useUserTasks";
+import { useUserCalendarEvents } from "../../hooks/useUserCalendarEvents";
 import { useEffect, useMemo, useState } from "react";
-import { onAuthStateChanged } from "firebase/auth";
-import { collection, onSnapshot, orderBy, query, where } from "firebase/firestore";
-import { auth, db } from "../../firebase/firebase";
 
 import CalendarHeader from "./CalendarHeader";
 import MobileWeekStrip from "./MobileWeekStrip";
@@ -24,100 +24,18 @@ function getWeekStart(date) {
 }
 
 function WeekView({ highlightedTaskId }) {
-  const [tasks, setTasks] = useState([]);
-  const [calendarEvents, setCalendarEvents] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const { tasks, loading: tasksLoading, error: tasksError, retry: retryTasks } = useUserTasks();
+  const { events: calendarEvents, loading: eventsLoading, error: eventsError, retry: retryEvents } = useUserCalendarEvents();
+  const loading = tasksLoading || eventsLoading;
+  const syncError = [tasksError, eventsError].filter(Boolean).join(" ");
   const [selectedDate, setSelectedDate] = useState(() => new Date());
   const currentWeek = useMemo(() => getWeekStart(selectedDate), [selectedDate]);
-  const [view, setView] = useState(() => typeof window !== "undefined" && window.matchMedia("(max-width: 639px)").matches ? "day" : "week");
+  const [view, setView] = useState(() => typeof window !== "undefined" && window.matchMedia(`(max-width: ${UI_BREAKPOINTS.compact - 1}px)`).matches ? "day" : "week");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [kind, setKind] = useState("all");
   const [scrollRequest, setScrollRequest] = useState(0);
   const [search, setSearch] = useState("");
-  const [syncError, setSyncError] = useState("");
   const [editingEvent, setEditingEvent] = useState(null);
-
-  useEffect(() => {
-    let unsubscribeTasks = () => {};
-    let unsubscribeEvents = () => {};
-    const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
-      unsubscribeTasks();
-      unsubscribeEvents();
-      setTasks([]);
-      setCalendarEvents([]);
-      setSyncError("");
-      if (!user) {
-        setLoading(false);
-        return;
-      }
-      setLoading(true);
-
-      const tasksQuery = query(
-        collection(db, "tasks"),
-        where("userId", "==", user.uid),
-        orderBy("createdAt", "desc")
-      );
-
-      let tasksLoaded = false;
-      let eventsLoaded = false;
-      const finishLoading = () => {
-        if (tasksLoaded && eventsLoaded) {
-          setLoading(false);
-        }
-      };
-
-      unsubscribeTasks = onSnapshot(
-        tasksQuery,
-        (snapshot) => {
-          const taskList = snapshot.docs.map((taskDoc) => ({
-            ...taskDoc.data(),
-            id: taskDoc.id,
-          }));
-
-          setTasks(taskList);
-          tasksLoaded = true;
-          finishLoading();
-        },
-        (error) => {
-          console.error("Calendar tasks error:", error);
-          setSyncError("Không tải được công việc. Dữ liệu lịch có thể chưa đầy đủ. Hãy tải lại trang để thử lại.");
-          tasksLoaded = true;
-          finishLoading();
-        }
-      );
-
-      const eventsQuery = query(
-        collection(db, "calendarEvents"),
-        where("userId", "==", user.uid)
-      );
-
-      unsubscribeEvents = onSnapshot(
-        eventsQuery,
-        (snapshot) => {
-          const eventList = snapshot.docs.map((eventDoc) => ({
-            ...eventDoc.data(),
-            id: eventDoc.id,
-          }));
-
-          setCalendarEvents(eventList);
-          eventsLoaded = true;
-          finishLoading();
-        },
-        (error) => {
-          console.error("Calendar events error:", error);
-          setSyncError("Không đồng bộ được sự kiện. Dữ liệu lịch có thể chưa đầy đủ. Hãy tải lại trang để thử lại.");
-          eventsLoaded = true;
-          finishLoading();
-        }
-      );
-    });
-
-    return () => {
-      unsubscribeAuth();
-      unsubscribeTasks();
-      unsubscribeEvents();
-    };
-  }, []);
 
   useEffect(() => {
     if (!highlightedTaskId || tasks.length === 0) return;
@@ -148,9 +66,9 @@ function WeekView({ highlightedTaskId }) {
   }
 
   return (
-    <div className={`calendar-page calendar-${view}-mode space-y-4`}>
-      {syncError && <p role="alert" className="rounded-xl bg-red-50 p-4 text-red-600">{syncError}</p>}
-      <div className="calendar-workspace flex flex-col xl:flex-row gap-6 items-start">
+    <div className={`calendar-page calendar-${view}-mode`}>
+      {syncError && <p role="alert" className="rounded-xl bg-red-50 p-4 text-red-600">{syncError} <button type="button" className="underline font-semibold" onClick={() => { retryTasks(); retryEvents(); }}>Thử lại</button></p>}
+      <div className="calendar-workspace">
       <div className="calendar-main ui-panel w-full min-w-0 flex-1 p-0">
         <CalendarHeader
           currentWeek={currentWeek}

@@ -4,7 +4,7 @@ import { toIsoDate } from "../../utils/scheduleUtils";
 
 function CalendarItem({ item, onOpenEvent }) {
   const className = `calendar-date-item ${item.sourceType === "task" ? "calendar-date-item--task" : ""}`;
-  const content = <><span className="calendar-date-item__time">{item.startTime || "Chưa đặt giờ"}</span><span className="truncate">{item.title || "Chưa đặt tên"}</span></>;
+  const content = <><span className="calendar-date-item__time">{item.allDay ? "Cả ngày" : item.startTime || "Chưa đặt giờ"}</span><span className="truncate">{item.title || "Chưa đặt tên"}</span></>;
   return item.sourceType === "task"
     ? <Link className={className} to={`/task/${item.id}`} title={item.title}>{content}</Link>
     : <button type="button" className={className} onClick={() => onOpenEvent(item.originalEvent)} aria-label={`Mở lịch ${item.title}`}>{content}</button>;

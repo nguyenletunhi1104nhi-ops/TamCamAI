@@ -1,68 +1,36 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
-
-function getLocalDateString(date = new Date()) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-
-  return `${year}-${month}-${day}`;
-}
+import { useUserCalendarEvents } from "../../hooks/useUserCalendarEvents";
+import { localDateKey } from "../../utils/taskState";
+import { dailySchedule } from "../../utils/dailySchedule";
+import CalendarEventDialog from "../calendar/CalendarEventDialog";
 
 function ScheduleCard({ tasks = [] }) {
-  const today = getLocalDateString();
-
-  const schedules = tasks
-    .filter((task) => {
-      return (
-        task.startDate === today &&
-        task.startTime &&
-        task.completed !== true &&
-        task.status !== "Completed" &&
-        task.status !== "Hoàn thành"
-      );
-    })
-    .sort((taskA, taskB) => taskA.startTime.localeCompare(taskB.startTime));
+  const { events, loading, error, retry } = useUserCalendarEvents();
+  const [editingEventId, setEditingEventId] = useState(null);
+  const editingEvent = events.find(event => event.id === editingEventId);
+  const schedules = dailySchedule(localDateKey(), tasks, events, { scheduledOnly: true });
+  const itemClass = "flex w-full items-center gap-3 rounded-xl border border-pink-100 p-3 text-left hover:bg-pink-50 focus-visible:outline-2 focus-visible:outline-pink-500";
 
   return (
-    <div className="ui-panel">
-      <div className="flex items-center justify-between mb-5">
-        <h2 className="text-lg font-semibold">Lịch hôm nay</h2>
-
-        <Link to="/calendar" className="text-pink-500 font-semibold">
-          Xem lịch
-        </Link>
-      </div>
-
-      {schedules.length === 0 ? (
-        <div className="border border-dashed border-pink-200 bg-pink-50 rounded-2xl p-5 text-gray-500">
-          Hôm nay chưa có lịch.
-        </div>
-      ) : (
-        <div className="space-y-4">
-          {schedules.map((item) => (
-            <Link
-              key={item.id}
-              to={`/task/${item.id}`}
-              className="flex gap-4 items-center"
-            >
-              <span className="text-sm text-gray-500 w-12">{item.startTime}</span>
-              <span className="w-3 h-3 rounded-full bg-pink-400 ring-4 ring-pink-100" />
-
-              <div className="flex-1 bg-gradient-to-r from-pink-50 to-white border border-pink-100 rounded-2xl px-4 py-3 hover:bg-pink-100 transition">
-                <p className="font-semibold text-gray-800 line-clamp-1">
-                  {item.title}
-                </p>
-                <p className="text-xs text-gray-500 mt-1">
-                  {item.startTime}
-                  {item.endTime ? ` - ${item.endTime}` : " - Chưa có giờ kết thúc"}
-                </p>
-              </div>
-            </Link>
-          ))}
-        </div>
-      )}
+    <div className="ui-panel"><div className="mb-5 flex items-center justify-between"><h2 className="text-lg font-semibold">📅 Lịch hôm nay</h2><Link className="text-sm text-pink-500" to="/calendar">Xem lịch</Link></div>
+      {loading ? <p role="status" className="text-gray-500">Đang tải lịch hôm nay...</p>
+        : error ? <div role="alert" className="text-sm text-red-600"><p>{error}</p><button type="button" onClick={retry} className="mt-2 font-semibold underline">Thử lại</button></div>
+        : schedules.length === 0 ? <div className="rounded-xl bg-pink-50 p-4 text-sm text-gray-500">Hôm nay chưa có lịch.</div>
+        : <div className="space-y-3">{schedules.map(item => {
+          const content = <>
+            <span className="shrink-0 text-sm font-medium text-pink-600">{item.allDay ? "Cả ngày" : item.startTime}</span>
+            <div className="min-w-0 flex-1">
+              <p className="break-words font-medium">{item.title}</p>
+              <p className="mt-1 text-xs text-gray-500">{item.sourceType === "task" ? "Công việc" : "Sự kiện"}{!item.allDay && ` • ${item.startTime}${item.endTime ? ` - ${item.endTime}` : " - Chưa có giờ kết thúc"}`}</p>
+            </div>
+          </>;
+          return item.sourceType === "task"
+            ? <Link key={`task:${item.id}`} to={`/task/${encodeURIComponent(item.id)}`} className={itemClass}>{content}</Link>
+            : <button key={`event:${item.id}`} type="button" onClick={() => setEditingEventId(item.id)} aria-label={`Mở lịch ${item.title}`} className={itemClass}>{content}</button>;
+        })}</div>}
+      {editingEvent && <CalendarEventDialog event={editingEvent} onClose={() => setEditingEventId(null)} />}
     </div>
   );
 }
-
 export default ScheduleCard;

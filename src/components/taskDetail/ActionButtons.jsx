@@ -1,11 +1,11 @@
+import { updateUserTask } from "../../services/taskMutations";
+import { isTaskCompleted } from "../../utils/taskState";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Pencil, CheckCircle2, Trash2 } from "lucide-react";
 import {
   deleteDoc,
   doc,
-  serverTimestamp,
-  updateDoc,
 } from "firebase/firestore";
 
 import { db } from "../../firebase/firebase";
@@ -24,17 +24,10 @@ function ActionButtons({ task }) {
     try {
       setCompleting(true);
 
-      const taskRef = doc(db, "tasks", task.id);
-
-      await updateDoc(taskRef, {
-        status: "Completed",
-        completed: true,
-        updatedAt: serverTimestamp(),
-      });
+      await updateUserTask(task.id, { status: "completed", completed: true });
 
       alert("Đã hoàn thành nhiệm vụ!");
 
-      window.location.reload();
     } catch (error) {
       console.error("Complete task error:", error);
 
@@ -84,22 +77,22 @@ function ActionButtons({ task }) {
         className="flex items-center gap-2 px-5 py-3 rounded-2xl bg-white border border-pink-200 hover:bg-pink-50 transition"
       >
         <Pencil size={18} />
-        Edit
+        Chỉnh sửa
       </button>
 
       <button
         type="button"
         onClick={handleComplete}
-        disabled={completing || task?.completed}
+        disabled={completing || isTaskCompleted(task)}
         className="flex items-center gap-2 px-5 py-3 rounded-2xl bg-green-500 text-white hover:bg-green-600 transition disabled:opacity-50 disabled:cursor-not-allowed"
       >
         <CheckCircle2 size={18} />
 
-        {task?.completed
-          ? "Completed"
+        {isTaskCompleted(task)
+          ? "Đã hoàn thành"
           : completing
           ? "Đang cập nhật..."
-          : "Complete"}
+          : "Hoàn thành"}
       </button>
 
       <button
@@ -110,7 +103,7 @@ function ActionButtons({ task }) {
       >
         <Trash2 size={18} />
 
-        {deleting ? "Đang xóa..." : "Delete"}
+        {deleting ? "Đang xóa..." : "Xóa"}
       </button>
     </div>
   );

@@ -1,3 +1,4 @@
+import { isTaskCompleted } from "../../utils/taskState";
 import { Link } from "react-router-dom";
 
 function getMinutes(time) {
@@ -6,7 +7,7 @@ function getMinutes(time) {
 }
 
 function getColor(event) {
-  if (event.status === "Completed" || event.status === "Hoàn thành") {
+  if (isTaskCompleted(event)) {
     return {
       bg: "#ECFDF5",
       border: "#22C55E",

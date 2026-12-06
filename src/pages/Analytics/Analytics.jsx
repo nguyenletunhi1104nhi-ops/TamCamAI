@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { uiLabel } from "../../utils/uiLabels";
+import { useMemo } from "react";
 import {
   Bar,
   BarChart,
@@ -12,20 +13,12 @@ import {
   YAxis,
 } from "recharts";
 import { AlertTriangle, CalendarDays, CheckCircle2, Clock3, Target, TrendingUp } from "lucide-react";
-import { collection, onSnapshot, query, where } from "firebase/firestore";
-
-import { auth, db } from "../../firebase/firebase";
+import { useUserTasks } from "../../hooks/useUserTasks";
+import TaskSyncError from "../../components/task/TaskSyncError";
+import { isTaskCompleted as isCompleted, localDateKey, summarizeTasks } from "../../utils/taskState";
 
 const PIE_COLORS = ["#ec4899", "#22c55e", "#f59e0b", "#60a5fa", "#8b5cf6"];
 const PRIORITY_LABELS = ["Cao", "Trung bình", "Thấp", "Khác"];
-
-function getLocalDateString(date = new Date()) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-
-  return `${year}-${month}-${day}`;
-}
 
 function addDays(date, days) {
   const nextDate = new Date(date);
@@ -40,11 +33,6 @@ function normalizeText(value) {
     .replace(/đ/g, "d")
     .replace(/[\u0300-\u036f]/g, "")
     .trim();
-}
-
-function isCompleted(task) {
-  const status = normalizeText(task.status);
-  return task.completed === true || status === "completed" || status === "hoan thanh";
 }
 
 function getTaskDate(task) {
@@ -70,19 +58,17 @@ function percent(value, total) {
 }
 
 function buildAnalytics(tasks) {
-  const today = getLocalDateString();
-  const weekEnd = getLocalDateString(addDays(new Date(), 7));
-  const completedTasks = tasks.filter(isCompleted);
-  const activeTasks = tasks.filter((task) => !isCompleted(task));
-  const overdueTasks = activeTasks.filter((task) => {
-    const date = getTaskDate(task);
-    return date && date < today;
-  });
+  const today = localDateKey();
+  const weekEnd = localDateKey(addDays(new Date(), 7));
+  const summary = summarizeTasks(tasks, today);
+  const completedTasks = summary.completed;
+  const activeTasks = summary.active;
+  const overdueTasks = summary.overdue;
   const dueThisWeek = activeTasks.filter((task) => {
     const date = getTaskDate(task);
     return date && date >= today && date <= weekEnd;
   });
-  const unscheduledTasks = activeTasks.filter((task) => !getTaskDate(task));
+  const unscheduledTasks = summary.unscheduled;
 
   const categoryMap = tasks.reduce((acc, task) => {
     const category = getCategory(task);
@@ -90,12 +76,12 @@ function buildAnalytics(tasks) {
     return acc;
   }, {});
   const categoryData = Object.entries(categoryMap)
-    .map(([name, value]) => ({ name, value }))
+    .map(([name, value]) => ({ name: uiLabel(name), value }))
     .sort((first, second) => second.value - first.value);
 
   const nextSevenDays = Array.from({ length: 7 }, (_, index) => {
     const date = addDays(new Date(), index);
-    const dateString = getLocalDateString(date);
+    const dateString = localDateKey(date);
     const dayTasks = activeTasks.filter((task) => getTaskDate(task) === dateString);
 
     return {
@@ -106,7 +92,7 @@ function buildAnalytics(tasks) {
   });
 
   const priorityData = PRIORITY_LABELS.map((label) => {
-    const group = tasks.filter((task) => getPriorityLabel(task) === label);
+    const group = summary.eligible.filter((task) => getPriorityLabel(task) === label);
     const completed = group.filter(isCompleted).length;
 
     return {
@@ -139,19 +125,20 @@ function buildAnalytics(tasks) {
 
   const insight =
     overdueTasks.length > 0
-      ? `Có ${overdueTasks.length} task quá hạn. Nên xử lý task cũ nhất trước rồi mới nhận thêm việc mới.`
+      ? `Có ${overdueTasks.length} công việc quá hạn. Nên xử lý công việc cũ nhất trước rồi mới nhận thêm việc mới.`
       : dueThisWeek.length > 0
-        ? `Tuần tới có ${dueThisWeek.length} task cần theo dõi. Ưu tiên task mức Cao và các ngày có từ 4 task trở lên.`
-        : "Tuần tới chưa có áp lực lớn. Đây là thời điểm tốt để xếp lịch cho task chưa có deadline.";
+        ? `Tuần tới có ${dueThisWeek.length} công việc cần theo dõi. Ưu tiên công việc mức Cao và các ngày có từ 4 công việc trở lên.`
+        : "Tuần tới chưa có áp lực lớn. Đây là thời điểm tốt để xếp lịch cho công việc chưa có hạn hoàn thành.";
 
   return {
     total: tasks.length,
+    eligibleTotal: summary.eligible.length,
     completed: completedTasks.length,
     active: activeTasks.length,
     overdue: overdueTasks.length,
     dueThisWeek: dueThisWeek.length,
     unscheduled: unscheduledTasks.length,
-    completionRate: percent(completedTasks.length, tasks.length),
+    completionRate: summary.completionRate,
     categoryData,
     nextSevenDays,
     priorityData,
@@ -191,49 +178,19 @@ function MetricCard({ title, value, note, icon: Icon, tone }) {
 }
 
 function Analytics() {
-  const [tasks, setTasks] = useState([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    if (!auth.currentUser) {
-      setLoading(false);
-      return undefined;
-    }
-
-    const tasksQuery = query(
-      collection(db, "tasks"),
-      where("userId", "==", auth.currentUser.uid)
-    );
-
-    const unsubscribe = onSnapshot(
-      tasksQuery,
-      (snapshot) => {
-        setTasks(
-          snapshot.docs.map((taskDocument) => ({
-            id: taskDocument.id,
-            ...taskDocument.data(),
-          }))
-        );
-        setLoading(false);
-      },
-      (error) => {
-        console.error("Analytics tasks error:", error);
-        setLoading(false);
-      }
-    );
-
-    return () => unsubscribe();
-  }, []);
+  const { tasks, loading, error, retry } = useUserTasks();
 
   const data = useMemo(() => buildAnalytics(tasks), [tasks]);
 
   if (loading) {
     return (
       <div className="ui-panel text-gray-500">
-        Đang tải Analytics...
+        Đang tải Thống kê...
       </div>
     );
   }
+
+  if (error) return <TaskSyncError error={error} onRetry={retry} />;
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-[1fr_320px] gap-6">

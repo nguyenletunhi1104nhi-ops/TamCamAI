@@ -1,3 +1,4 @@
+import { completionDateKey, completionSeries, summarizeTasks } from "../../utils/taskState";
 import {
   LineChart,
   Line,
@@ -8,43 +9,12 @@ import {
   CartesianGrid,
 } from "recharts";
 
-const dayLabels = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
-
-function getLast7Days() {
-  return Array.from({ length: 7 }, (_, index) => {
-    const date = new Date();
-    date.setDate(date.getDate() - (6 - index));
-
-    const year = date.getFullYear();
-    const month = String(date.getMonth() + 1).padStart(2, "0");
-    const dayNumber = String(date.getDate()).padStart(2, "0");
-
-    return {
-      date: `${year}-${month}-${dayNumber}`,
-      day: dayLabels[date.getDay()],
-      tasks: 0,
-    };
-  });
-}
-
 function WeeklyProgress({ tasks = [] }) {
-  const completedTotal = tasks.filter(
-    (task) => task.completed === true || task.status === "Completed"
-  ).length;
-
-  const data = getLast7Days().map((dayItem) => {
-    const completedCount = tasks.filter((task) => {
-      const isCompleted = task.completed === true || task.status === "Completed";
-      return isCompleted && task.deadline === dayItem.date;
-    }).length;
-
-    return {
-      ...dayItem,
-      tasks: completedCount,
-    };
-  });
-
-  const percent = tasks.length ? Math.round((completedTotal / tasks.length) * 100) : 0;
+  const summary = summarizeTasks(tasks);
+  const completedTotal = summary.completed.length;
+  const data = completionSeries(tasks);
+  const percent = summary.completionRate;
+  const undated = summary.completed.filter(task => !completionDateKey(task)).length;
 
   return (
     <div className="ui-panel">
@@ -52,7 +22,7 @@ function WeeklyProgress({ tasks = [] }) {
         <div>
           <h2 className="text-lg font-semibold">📈 Tiến độ tuần này</h2>
           <p className="text-gray-500 mt-2">
-            Bạn đã hoàn thành {completedTotal}/{tasks.length} task
+            Bạn đã hoàn thành {completedTotal}/{summary.eligible.length} task
           </p>
         </div>
         <span className="text-pink-500 font-bold text-xl">{percent}%</span>
@@ -81,6 +51,7 @@ function WeeklyProgress({ tasks = [] }) {
           </LineChart>
         </ResponsiveContainer>
       </div>
+      {undated > 0 && <p className="mt-2 text-xs text-gray-500">{undated} công việc chưa có ngày hoàn thành, không đưa vào biểu đồ.</p>}
     </div>
   );
 }
