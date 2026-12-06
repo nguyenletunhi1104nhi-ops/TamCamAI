@@ -32,7 +32,7 @@ async function load(filename) {
   if (modules.has(filename)) return modules.get(filename);
   let source = await fs.readFile(filename, "utf8");
   if (filename.endsWith(".jsx")) source = (await transformWithOxc(source, filename, { jsx: { runtime: "automatic" } })).code;
-  const module = new vm.SourceTextModule(source, { identifier: filename });
+  const module = new vm.SourceTextModule(filename.endsWith(".json") ? `export default ${source}` : source, { identifier: filename });
   modules.set(filename, module);
   await module.link(async (specifier, parent) => {
     if (mocks[specifier]) return synthetic(specifier, mocks[specifier]);

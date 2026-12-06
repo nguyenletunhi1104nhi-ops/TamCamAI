@@ -1,3 +1,4 @@
+import { observeDatabaseRead } from "./operationalMetrics.js";
 import {
   cosineSimilarity,
   SEMANTIC_RETRIEVAL_VERSION,
@@ -191,7 +192,7 @@ class FirestoreScanVectorStore {
       query = query.where("documentId", "in", allowedDocumentIds);
     }
 
-    const snapshot = await query.limit(this.searchLimit).get();
+    const snapshot = await observeDatabaseRead(() => query.limit(this.searchLimit).get());
     const candidates = snapshot.docs
       .map((doc) => ({ id: doc.id, ...doc.data() }))
       .filter((record) => Array.isArray(record.embedding) && record.embedding.length > 0);
@@ -309,7 +310,7 @@ class FirestoreNativeVectorStore {
       options.distanceThreshold = this.distanceThreshold;
     }
 
-    const snapshot = await query.findNearest(options).get();
+    const snapshot = await observeDatabaseRead(() => query.findNearest(options).get());
 
     return snapshot.docs.map((doc) => {
       const data = doc.data();

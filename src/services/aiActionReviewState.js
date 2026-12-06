@@ -1,3 +1,5 @@
+import { effectiveActionStatus } from "../utils/responseProvenance.js";
+
 export const AI_ACTION_STATES = {
   DRAFT: "draft",
   PENDING_CONFIRMATION: "pending_confirmation",
@@ -80,7 +82,7 @@ export function getActionVerb(actionType = "createTask") {
 function getActionNoun(actionType = "createTask") {
   return String(actionType || "").toLowerCase().includes("calendar")
     ? "lịch"
-    : "task";
+    : "công việc";
 }
 
 export function getExecutingText(actionType = "createTask") {
@@ -93,9 +95,9 @@ export function getExecutingText(actionType = "createTask") {
 }
 
 export function getServerResultMessage({ actionType = "createTask", result = {}, taskTitle = "" } = {}) {
-  const status = normalizeServerActionStatus(result.status);
+  const status = normalizeServerActionStatus(effectiveActionStatus(result));
   const noun = getActionNoun(actionType);
-  const nounLabel = noun === "lịch" ? "lịch" : "task";
+  const nounLabel = noun;
   const title = taskTitle ? `"${taskTitle}"` : `${nounLabel} này`;
   const verb = getActionVerb(actionType);
 
@@ -106,7 +108,7 @@ export function getServerResultMessage({ actionType = "createTask", result = {},
   }
 
   if (status === AI_ACTION_STATES.DUPLICATE) {
-    return `${noun === "lịch" ? "Lịch" : "Task"} ${title} đã tồn tại nên Tấm Cám không tạo thêm.`;
+    return `${noun === "lịch" ? "Lịch" : "Công việc"} ${title} đã tồn tại nên Tấm Cám không tạo thêm.`;
   }
 
   if (status === AI_ACTION_STATES.CALENDAR_CONFLICT) {
@@ -118,7 +120,7 @@ export function getServerResultMessage({ actionType = "createTask", result = {},
   }
 
   if (status === AI_ACTION_STATES.EXECUTION_SUCCEEDED_AUDIT_FAILED) {
-    return `${noun === "lịch" ? "Lịch" : "Task"} ${title} đã được xử lý, nhưng hệ thống chưa ghi nhận được nhật ký thao tác.`;
+    return `${noun === "lịch" ? "Lịch" : "Công việc"} ${title} đã được xử lý, nhưng hệ thống chưa ghi nhận được nhật ký thao tác.`;
   }
 
   if (status === AI_ACTION_STATES.PENDING_CONFIRMATION) {

@@ -1,5 +1,6 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 
+from .calendar_context import calendar_busy_blocks, context_zone
 from .action_validator import validate_calendar_plan
 from .time_parser import add_minutes, iso_at, next_week_start
 from .text import normalize_text
@@ -7,9 +8,10 @@ from .text import normalize_text
 
 def build_ielts_plan(context: dict) -> dict:
     normalized = context.get("normalizedMessage") or normalize_text(context.get("message"))
-    week_start = next_week_start()
+    week_start = next_week_start(datetime.now(context_zone(context)))
     constraints = _extract_constraints(normalized, week_start)
     hard_busy_blocks = constraints["hardBusyBlocks"]
+    hard_busy_blocks.extend(calendar_busy_blocks(context))
 
     sessions = [
         {
@@ -102,7 +104,7 @@ def build_ielts_plan(context: dict) -> dict:
     suggested_tasks = []
     for session in sessions:
         date_value = (week_start + timedelta(days=session["weekday"])).date()
-        start = iso_at(date_value, session["startTime"])
+        start = iso_at(date_value, session["startTime"], context_zone(context))
         end = add_minutes(start, session["durationMinutes"])
         recurrence = (
             {"frequency": "DAILY", "interval": 1}
@@ -114,7 +116,7 @@ def build_ielts_plan(context: dict) -> dict:
             "description": session["description"],
             "start": start,
             "end": end,
-            "timezone": "Asia/Ho_Chi_Minh",
+            "timezone": str(context_zone(context)),
             "recurrence": recurrence,
             "reminders": [{"method": "popup", "minutes": 30}],
             "status": "draft",
@@ -161,7 +163,7 @@ def build_ielts_plan(context: dict) -> dict:
 
     return {
         "weekStart": str(week_start.date()),
-        "timezone": "Asia/Ho_Chi_Minh",
+        "timezone": str(context_zone(context)),
         "events": events,
         "suggestedTasks": suggested_tasks,
         "constraints": constraints,

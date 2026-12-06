@@ -1,4 +1,9 @@
 import { useEffect, useRef, useState } from "react";
+import "./Chat.css";
+import { ConversationManager } from "./components/ConversationManager.jsx";
+import { needsPersonalContext } from "../../utils/chatRoutingPolicy.js";
+import { revisableChatTurn } from "../../utils/chatMessageRevision.js";
+import { proposalsForMessage, validateActionArguments, pickActionFields, TASK_ACTION_FIELDS, EVENT_ACTION_FIELDS } from "../../services/aiActionSchema.js";
 import {
   CalendarDays,
   Repeat,
@@ -12,11 +17,16 @@ import {
   getDocs,
   query,
   serverTimestamp,
+  setDoc,
   updateDoc,
   where,
 } from "firebase/firestore";
 
 import { auth, db } from "../../firebase/firebase";
+import { useAuthUser } from "../../hooks/useAuthUser";
+import { useUserCalendarEvents } from "../../hooks/useUserCalendarEvents";
+import { isTaskActive } from "../../utils/taskState.js";
+import { answerProductivityQuestion, buildSelectiveChatContext, productivityIntent, requiresAiReasoning, requestsFalseWriteClaim } from "../../utils/productivityContext.js";
 import { useUserTasks } from "../../hooks/useUserTasks";
 import { useAiCloudHealth } from "../../hooks/useAiCloudHealth";
 import {
@@ -77,6 +87,9 @@ import {
   normalizeServerActionStatus,
 } from "../../services/aiActionReviewState";
 import { createFriendlyChatErrorMessage, getApiErrorKind as getChatApiErrorKind } from "../../utils/chatErrorMessage";
+import { createChatRequestManager, createConversationMessageStore, isChatRequestBusy, mergeConversationSnapshots } from "../../utils/chatRequestLifecycle.js";
+import { ChatRequestError, chatRequestError } from "../../utils/chatRequestErrors.js";
+import { responseMetadata, replaceResponseOrigin, evidenceSources, newChatRequestId, actionResultMetadata, effectiveActionStatus, isVerifiedActionResult, unverifiedWriteClaim } from "../../utils/responseProvenance.js";
 import { normalizeChatResponse } from "../../utils/normalizeChatResponse";
 import {
   checkCalendarConflict,
@@ -98,9 +111,11 @@ import { CreatedTaskPreview } from "./components/CreatedTaskPreview";
 import { MutationReviewModal } from "./components/MutationReviewModal";
 
 function Chat() {
-  const LOCAL_CHAT_STORAGE_KEY = "tamcam-chat-conversations";
-  const LOCAL_DOCUMENT_STORAGE_KEY = "tamcam-chat-documents";
-  const LOCAL_FEEDBACK_STORAGE_KEY = "tamcam-chat-feedback";
+  const chatUser = useAuthUser();
+  const { events: liveCalendarEvents, loading: loadingCalendar, error: calendarError, retry: retryCalendar } = useUserCalendarEvents();
+  const LOCAL_CHAT_STORAGE_KEY = `tamcam-chat-conversations:${chatUser?.uid || "guest"}`;
+  const LOCAL_DOCUMENT_STORAGE_KEY = `tamcam-chat-documents:${chatUser?.uid || "guest"}`;
+  const LOCAL_FEEDBACK_STORAGE_KEY = `tamcam-chat-feedback:${chatUser?.uid || "guest"}`;
   const API_BASE_URL =
     import.meta.env.VITE_API_BASE_URL || "http://localhost:5000";
   const AI_SERVICE_BASE_URL =
@@ -115,17 +130,49 @@ function Chat() {
     {
       id: 1,
       role: "assistant",
+      metadata: responseMetadata({ mode: "local_rule" }),
       content:
-        "Chào bạn. Bạn có thể hỏi về task, lịch, hoặc upload file rồi hỏi mình sau.",
+        "Chào bạn. Bạn có thể hỏi về công việc, lịch hoặc đính kèm tài liệu để trao đổi.",
     },
   ];
   const { tasks, setTasks, loading: loadingTasks, error: tasksError, retry: retryTasks } = useUserTasks();
   const [calendarEvents, setCalendarEvents] = useState([]);
   const [documents, setDocuments] = useState([]);
   const [conversations, setConversations] = useState([]);
-  const [activeConversationId, setActiveConversationId] = useState("");
-  const [message, setMessage] = useState("");
-  const [messages, setMessages] = useState(defaultMessages);
+  const conversationMetaRef = useRef(new Map());
+  const remoteConversationIdsRef = useRef(new Set());
+  const deletedConversationsRef = useRef(new Set());
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyListError, setHistoryListError] = useState("");
+  const [historyAttempt, setHistoryAttempt] = useState(0);
+  const [editingTurn, setEditingTurn] = useState(null);
+  const creatingConversationRef = useRef(false);
+  const activeConversationRef = useRef("");
+  const conversationStoreRef = useRef(createConversationMessageStore());
+  const mountedRef = useRef(true);
+  const [requestStates, setRequestStates] = useState({});
+  const [historyErrors, setHistoryErrors] = useState({});
+  const historyEpochRef = useRef(0);
+  const savingHistoryRef = useRef(new Set());
+  const proposalLocks = useRef(new Set());
+  const editingProposalRef = useRef(null);
+  const [executingProposals, setExecutingProposals] = useState({});
+  const [loadingConversations, setLoadingConversations] = useState(true);
+  const [requestManager] = useState(() => createChatRequestManager({ onChange: setRequestStates }));
+  const [activeConversationId, setActiveConversationState] = useState("");
+  const setActiveConversationId = id => {
+    activeConversationRef.current = id; setActiveConversationState(id);
+    const uid = auth.currentUser?.uid;
+    if (uid && id) { try { localStorage.setItem(`tamcam_chat_active_${uid}`, id); } catch { /* Current session still works. */ } }
+  };
+  const [message, setMessageState] = useState("");
+  const messageRef = useRef("");
+  const conversationDraftsRef = useRef(new Map());
+  const setMessage = value => { messageRef.current = value; conversationDraftsRef.current.set(activeConversationRef.current, value); setMessageState(value); };
+  const [messages, setVisibleMessages] = useState(defaultMessages);
+  const setMessages = value => { conversationStoreRef.current.set(activeConversationRef.current, value); setVisibleMessages(value); };
+  const currentRequest = requestStates[activeConversationId] || requestStates.__new__;
+  const isSending = isChatRequestBusy(currentRequest);
   const [uploadingChatFile, setUploadingChatFile] = useState(false);
   const [reviewingTaskDraft, setReviewingTaskDraft] = useState(null);
   const [reviewTaskQueue, setReviewTaskQueue] = useState([]);
@@ -144,6 +191,20 @@ function Chat() {
   const [qTable, setQTable] = useState(() => loadQTable());
 
   const messagesEndRef = useRef(null);
+  useEffect(() => { setCalendarEvents(liveCalendarEvents); }, [liveCalendarEvents]);
+  useEffect(() => {
+    historyEpochRef.current++; requestManager.clear(); conversationStoreRef.current.clear(); conversationDraftsRef.current.clear(); setMessage(""); setHistoryErrors({}); setLoadingConversations(true);
+    conversationMetaRef.current.clear(); remoteConversationIdsRef.current.clear(); deletedConversationsRef.current.clear(); setEditingTurn(null); setHistoryOpen(false);
+    setDocuments([]); setConversations([]); setActiveConversationId(""); setMessages(defaultMessages);
+    setAppSettings(DEFAULT_CHAT_SETTINGS);
+  }, [chatUser?.uid]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; requestManager.clear({ silent: true }); };
+  }, []);
+  useEffect(() => { conversationStoreRef.current.hydrate(conversations); }, [conversations]);
+
   const chatFileInputRef = useRef(null);
   const pendingScheduleTaskRef = useRef(null);
 
@@ -220,117 +281,19 @@ function Chat() {
     };
   };
 
-  const getActiveConversationSummary = (conversationId = activeConversationId) => {
-    const activeConversation = conversations.find(
-      (conversation) => conversation.id === conversationId
-    );
-
-    return (
-      activeConversation?.summary ||
-      buildConversationSummarySnapshot(activeConversation?.messages || messages)
-    );
-  };
-
-  const getAssistantTraceLabel = (chatMessage) => {
-    const metadata = chatMessage?.metadata || {};
-    const provider = metadata.provider || "";
-    const model = chatMessage?.model || metadata.model || "";
-    const intent = chatMessage?.primaryIntent || chatMessage?.intent || "";
-
-    return [provider, model, intent].filter(Boolean).join(" • ");
-  };
-
   const getChatUploadErrorMessage = (error) => {
-    const rawMessage = String(error?.message || "").trim();
-    const apiError = getApiErrorKind(error);
-
-    if (apiError === "permission-denied") {
-      return [
-        "Tôi đã nhận file, nhưng AI provider hiện bị lỗi quyền truy cập API.",
-        "Cụ thể là key/project đang bị từ chối quyền dùng model, nên phần phân tích thông minh chưa chạy được.",
-        "Bạn kiểm tra API key hoặc project có quyền dùng model rồi restart FastAPI, sau đó upload lại file nhé.",
-      ].join("\n");
-    }
-
-    if (apiError === "quota-or-rate-limit") {
-      return [
-        "Tôi đã nhận file, nhưng AI provider đang hết quota hoặc bị giới hạn tốc độ.",
-        "Bạn có thể thử lại sau, đổi key/project khác, hoặc tiếp tục dùng chế độ phân tích local tạm thời.",
-      ].join("\n");
-    }
-
-    const isNetworkError =
-      !rawMessage ||
-      /failed to fetch|networkerror|load failed|fetch failed|econnrefused/i.test(
-        rawMessage
-      );
-
-    if (isNetworkError) {
-      return [
-        "Tôi chưa kết nối được với server phân tích tài liệu.",
-        `Bạn kiểm tra giúp tôi Node/Express server ở ${API_BASE_URL} đã chạy chưa, rồi upload lại file nhé.`,
-        "Nếu server đang tắt thì file chưa được gửi đi, nên tôi chưa thể đọc nội dung để phân tích hoặc tạo workflow.",
-      ].join("\n");
-    }
-
-    return (
-      rawMessage ||
-      "Tôi chưa phân tích được file này. Bạn thử file PDF, DOCX, TXT, Excel, CSV hoặc file văn bản khác nhé."
-    );
+    if (getChatApiErrorKind(error) === "network") return "Chưa kết nối được dịch vụ tài liệu nên chưa thể đọc file. Bạn hãy thử tải lại sau.";
+    return "Chưa xử lý được file này. Bạn hãy thử lại với PDF, DOCX, TXT, Excel hoặc CSV; hiện chưa có kết quả phân tích được xác nhận.";
   };
 
   const getAiCloudStatusMessage = (status) => {
-    if (!status || status.ok) {
-      return "";
-    }
-
-    if (status.errorKind === "permission-denied") {
-      return "AI provider đang bị lỗi quyền 403. Chat vẫn dùng được cho task/lịch local, nhưng phân tích thông minh cần kiểm tra API key hoặc project có quyền.";
-    }
-
-    if (status.errorKind === "quota-or-rate-limit") {
-      return "AI provider đang hết quota hoặc bị giới hạn tốc độ. Bạn vẫn có thể dùng các thao tác local, còn câu hỏi mở có thể kém thông minh hơn.";
-    }
-
-    if (status.errorKind === "network") {
-      return "Kết nối AI đang chậm. Ứng dụng sẽ tự kiểm tra lại sau ít giây.";
-    }
-
+    if (!status || status.ok) return "";
+    if (status.errorKind === "permission-denied") return "Dịch vụ AI chưa sẵn sàng phục vụ yêu cầu. Bạn vẫn có thể tra cứu công việc và lịch đã đồng bộ.";
+    if (status.errorKind === "quota-or-rate-limit") return "Dịch vụ AI đang tạm giới hạn số yêu cầu. Bạn hãy thử lại sau; tra cứu công việc và lịch vẫn hoạt động.";
     return "Chưa kết nối được AI. Ứng dụng sẽ tự thử lại; bạn cũng có thể bấm Kiểm tra lại.";
   };
 
-  const getApiErrorKind = (error) => {
-    return getChatApiErrorKind(error);
-  };
-
-  const createAiServiceErrorReply = (error, userMessage) => {
-    const errorKind = getApiErrorKind(error);
-
-    if (errorKind === "permission-denied") {
-      return [
-        "Mình hiểu yêu cầu của bạn, nhưng hiện AI provider đang bị lỗi quyền truy cập API.",
-        "Health check đang báo `permission-denied / 403`, nên mình chưa thể trả lời bằng cloud AI cho câu này.",
-        "Việc cần làm: kiểm tra API key/project, restart FastAPI, rồi chạy lại `npm run health:ai`.",
-      ].join("\n");
-    }
-
-    if (errorKind === "quota-or-rate-limit") {
-      return [
-        "AI provider đang hết quota hoặc bị giới hạn tốc độ, nên mình chưa thể dùng AI cloud cho câu này.",
-        "Bạn có thể thử lại sau hoặc đổi key/project khác. Các thao tác local như xem task, tạo nhắc việc rõ ngày giờ vẫn dùng được.",
-      ].join("\n");
-    }
-
-    if (errorKind === "network") {
-      return [
-        createFriendlyChatErrorMessage(error),
-        `AI service: ${AI_SERVICE_BASE_URL}`,
-        `Node/Express: ${API_BASE_URL}`,
-      ].join("\n");
-    }
-
-    return createServiceUnavailableReply(userMessage);
-  };
+  const createAiServiceErrorReply = (error) => createFriendlyChatErrorMessage(error);
 
   const getLocalConversations = () => {
     try {
@@ -354,7 +317,7 @@ function Chat() {
 
     localStorage.setItem(
       LOCAL_CHAT_STORAGE_KEY,
-      JSON.stringify([nextConversation, ...withoutCurrent].slice(0, 20))
+      JSON.stringify([nextConversation, ...withoutCurrent])
     );
   };
 
@@ -375,39 +338,6 @@ function Chat() {
     );
   };
 
-  const buildFeedbackMemory = () => {
-    const feedbackItems = getLocalFeedback();
-    const usefulItems = feedbackItems
-      .filter((item) => item.rating && item.assistantContent)
-      .slice(0, 12);
-
-    if (usefulItems.length === 0) {
-      return "";
-    }
-
-    const disliked = usefulItems
-      .filter((item) => item.rating === "down")
-      .slice(0, 6)
-      .map((item) => {
-        const question = String(item.userMessage || "").slice(0, 160);
-        const answer = String(item.assistantContent || "").slice(0, 260);
-
-        return `- User không hài lòng. Câu hỏi: "${question}". Tránh kiểu trả lời: "${answer}".`;
-      });
-
-    const liked = usefulItems
-      .filter((item) => item.rating === "up")
-      .slice(0, 4)
-      .map((item) => {
-        const question = String(item.userMessage || "").slice(0, 160);
-        const answer = String(item.assistantContent || "").slice(0, 220);
-
-        return `- User hài lòng. Câu hỏi: "${question}". Phong cách tốt: "${answer}".`;
-      });
-
-    return [...disliked, ...liked].join("\n");
-  };
-
   const getLocalDocuments = () => {
     try {
       return JSON.parse(
@@ -418,28 +348,31 @@ function Chat() {
     }
   };
 
-  const createLocalConversation = (initialMessages = defaultMessages) => {
+  const createLocalConversation = (initialMessages = defaultMessages, { activate = true } = {}) => {
     const summary = buildConversationSummarySnapshot(initialMessages);
     const conversation = {
-      id: `local-${Date.now()}`,
+      id: `local-${newChatRequestId()}`,
       title: getConversationTitle(initialMessages),
       messages: initialMessages,
       summary,
       updatedAtLocal: Date.now(),
     };
 
-    saveLocalConversation(conversation);
+    try { saveLocalConversation(conversation); } catch { /* The in-memory conversation remains usable. */ }
     setConversations((currentConversations) => [
       conversation,
       ...currentConversations,
     ]);
-    setActiveConversationId(conversation.id);
-    setMessages(initialMessages);
+    conversationStoreRef.current.set(conversation.id, initialMessages);
+    if (activate) { setActiveConversationId(conversation.id); setMessages(initialMessages); }
 
     return conversation.id;
   };
 
   const updateConversationCache = (conversationId, nextMessages) => {
+    conversationStoreRef.current.set(conversationId, nextMessages);
+    const meta = conversationMetaRef.current.get(conversationId) || {};
+    conversationMetaRef.current.set(conversationId, { ...meta, writeVersion: (meta.writeVersion || 0) + 1 });
     setConversations((currentConversations) => {
       const previousConversation = currentConversations.find(
         (conversation) => conversation.id === conversationId
@@ -447,7 +380,8 @@ function Chat() {
       const nextConversation = {
         ...previousConversation,
         id: conversationId,
-        title: getConversationTitle(nextMessages),
+        title: conversationMetaRef.current.get(conversationId)?.customTitle || getConversationTitle(nextMessages),
+        customTitle: conversationMetaRef.current.get(conversationId)?.customTitle || "",
         messages: nextMessages,
         summary: buildConversationSummarySnapshot(nextMessages),
         updatedAtLocal: Date.now(),
@@ -460,60 +394,71 @@ function Chat() {
     });
   };
 
-  const persistConversationMessages = async (
-    conversationId,
-    nextMessages
-  ) => {
-    if (!conversationId) {
-      return;
-    }
-
-    if (conversationId.startsWith("local-")) {
-      saveLocalConversation({
-        id: conversationId,
-        title: getConversationTitle(nextMessages),
-        messages: nextMessages,
-        summary: buildConversationSummarySnapshot(nextMessages),
-      });
-      return;
-    }
-
+  const persistConversationMessages = async (conversationId, nextMessages) => {
+    if (!conversationId) return { persisted: false };
+    const ownerId = chatUser?.uid;
+    const backup = pendingSync => {
+      try {
+        saveLocalConversation({ id: conversationId, title: conversationMetaRef.current.get(conversationId)?.customTitle || getConversationTitle(nextMessages),
+          customTitle: conversationMetaRef.current.get(conversationId)?.customTitle || "", messages: nextMessages,
+          summary: buildConversationSummarySnapshot(nextMessages), pendingSync });
+        return true;
+      } catch { return false; }
+    };
+    const localSaved = backup(true);
+    let timer;
     try {
-      await updateDoc(doc(db, "chatConversations", conversationId), {
-        title: getConversationTitle(nextMessages),
-        messages: nextMessages,
-        summary: buildConversationSummarySnapshot(nextMessages),
-        updatedAt: serverTimestamp(),
-      });
-    } catch (error) {
-      console.error("Save chat conversation error:", error);
-      saveLocalConversation({
-        id: conversationId,
-        title: getConversationTitle(nextMessages),
-        messages: nextMessages,
-        summary: buildConversationSummarySnapshot(nextMessages),
-      });
-    }
+      if (!ownerId || auth.currentUser?.uid !== ownerId) return { persisted: false, localSaved };
+      if (deletedConversationsRef.current.has(conversationId)) return { persisted: false, localSaved };
+      const payload = { title: conversationMetaRef.current.get(conversationId)?.customTitle || getConversationTitle(nextMessages),
+        customTitle: conversationMetaRef.current.get(conversationId)?.customTitle || "", messages: nextMessages,
+        summary: buildConversationSummarySnapshot(nextMessages), updatedAt: serverTimestamp() };
+      remoteConversationIdsRef.current.add(conversationId);
+      const write = conversationId.startsWith("local-")
+        ? setDoc(doc(db, "chatConversations", conversationId), { ...payload, userId: ownerId, createdAt: serverTimestamp() }, { merge: true })
+        : updateDoc(doc(db, "chatConversations", conversationId), payload);
+      await Promise.race([write, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("history-timeout")), 10000); })]);
+      if (conversationStoreRef.current.get(conversationId) === nextMessages) backup(false);
+      return { persisted: true, localSaved };
+    } catch { return { persisted: false, localSaved }; }
+    finally { clearTimeout(timer); }
   };
 
-  const appendMessages = (newMessages, conversationId = activeConversationId) => {
-    setMessages((currentMessages) => {
-      const nextMessages = [
-        ...currentMessages,
-        ...newMessages.map((item, index) => ({
-          id: item.id || Date.now() + index,
-          ...item,
-        })),
-      ];
-
-      updateConversationCache(conversationId, nextMessages);
-      persistConversationMessages(conversationId, nextMessages);
-
-      return nextMessages;
+  const appendMessages = (newMessages, conversationId = activeConversationRef.current) => {
+    if (deletedConversationsRef.current.has(conversationId)) return Promise.resolve({ persisted: false });
+    const prepared = newMessages.map((item, index) => {
+      const id = item.id ?? `${Date.now()}-${index}`;
+      if (item.role !== "assistant") return { ...item, id };
+      const metadata = item.metadata?.provenanceVersion === 1 ? { ...item.metadata } : responseMetadata();
+      metadata.messageId = metadata.messageId || String(id); metadata.conversationId = conversationId;
+      if (metadata.responseType !== "action_result" && (item.suggestedTasks?.length || item.calendarDrafts?.length || item.calendarPlan?.events?.length)) metadata.responseType = "action_proposal";
+      const actionProposals = proposalsForMessage({ ...item, id, metadata });
+      return { ...item, id, actionProposals, createdAt: item.createdAt || metadata.createdAt || new Date().toISOString(),
+        messageId: metadata.messageId, conversationId, model: metadata.model || "", sources: metadata.sources || [], metadata };
+    });
+    const next = conversationStoreRef.current.upsert(conversationId, prepared, conversations.find(item => item.id === conversationId)?.messages || defaultMessages);
+    updateConversationCache(conversationId, next);
+    if (activeConversationRef.current === conversationId) setVisibleMessages(next);
+    const ownerId = auth.currentUser?.uid;
+    const epoch = historyEpochRef.current;
+    return conversationStoreRef.current.persist(conversationId, () => epoch === historyEpochRef.current && !deletedConversationsRef.current.has(conversationId) ? persistConversationMessages(conversationId, next) : Promise.resolve({ persisted: false })).then(result => {
+      if (mountedRef.current && historyEpochRef.current === epoch && auth.currentUser?.uid === ownerId && conversationStoreRef.current.get(conversationId) === next) setHistoryErrors(current => ({ ...current,
+        [conversationId]: result.persisted ? "" : result.localSaved ? "Chưa xác nhận được việc lưu hội thoại vào tài khoản. Bản trên thiết bị vẫn được giữ lại." : "Chưa lưu được hội thoại. Bạn hãy giữ trang này mở và thử lưu lại." }));
+      return result;
     });
   };
 
+  const retrySaveHistory = () => {
+    const id = activeConversationRef.current;
+    if (!conversationStoreRef.current.get(id) || savingHistoryRef.current.has(id)) return;
+    savingHistoryRef.current.add(id);
+    setHistoryErrors(current => ({ ...current, [id]: "Đang thử lưu lại hội thoại…" }));
+    void appendMessages([], id).finally(() => savingHistoryRef.current.delete(id));
+  };
+
   const createConversation = async (initialMessages = defaultMessages) => {
+    const expectedActiveId = activeConversationRef.current;
+    const ownerId = auth.currentUser?.uid;
     if (!auth.currentUser) {
       return createLocalConversation(initialMessages);
     }
@@ -533,6 +478,8 @@ function Chat() {
         }
       );
 
+      if (auth.currentUser?.uid !== ownerId) return conversationRef.id;
+      remoteConversationIdsRef.current.add(conversationRef.id);
       const conversation = {
         id: conversationRef.id,
         title: getConversationTitle(initialMessages),
@@ -545,52 +492,68 @@ function Chat() {
         conversation,
         ...currentConversations,
       ]);
-      setActiveConversationId(conversationRef.id);
-      setMessages(initialMessages);
+      conversationStoreRef.current.set(conversationRef.id, initialMessages);
+      if (auth.currentUser?.uid === ownerId && activeConversationRef.current === expectedActiveId) {
+        setActiveConversationId(conversationRef.id); setMessages(initialMessages); setMessage("");
+      }
 
       return conversationRef.id;
-    } catch (error) {
-      console.error("Create chat conversation error:", error);
-      return createLocalConversation(initialMessages);
+    } catch {
+      console.error("Create chat conversation error:");
+      if (auth.currentUser?.uid !== ownerId) return "";
+      return createLocalConversation(initialMessages, { activate: activeConversationRef.current === expectedActiveId });
     }
   };
 
   const handleNewConversation = async () => {
-    await createConversation(defaultMessages);
+    if (creatingConversationRef.current) return;
+    creatingConversationRef.current = true;
+    try { await createConversation(defaultMessages); } finally { creatingConversationRef.current = false; }
   };
 
   const handleClearChatHistory = async () => {
-    const localConversationIds = conversations
-      .filter((conversation) => String(conversation.id || "").startsWith("local-"))
-      .map((conversation) => conversation.id);
+    if (!window.confirm("Xóa tất cả hội thoại trong tài khoản và trên thiết bị này? Tài liệu và công việc được giữ lại.")) return;
+    const results = await Promise.allSettled(conversations.map(item => deleteConversation(item, false)));
+    if (results.some(result => result.status === "rejected")) throw new Error("history-delete-incomplete");
+  };
 
-    if (auth.currentUser) {
-      const remoteConversations = conversations.filter(
-        (conversation) => !localConversationIds.includes(conversation.id)
-      );
-
-      await Promise.allSettled(
-        remoteConversations.map((conversation) =>
-          deleteDoc(doc(db, "chatConversations", conversation.id))
-        )
-      );
-    }
-
-    localStorage.removeItem(LOCAL_CHAT_STORAGE_KEY);
-    localStorage.removeItem(LOCAL_DOCUMENT_STORAGE_KEY);
-    setConversations([]);
-    setDocuments([]);
-    await createConversation(defaultMessages);
+  const renameConversation = async (id, title) => {
+    const name = String(title).trim().slice(0, 100);
+    if (!name || deletedConversationsRef.current.has(id)) return;
+    conversationMetaRef.current.set(id, { ...conversationMetaRef.current.get(id), customTitle: name });
+    const existing = conversationStoreRef.current.get(id) || conversations.find(item => item.id === id)?.messages || [];
+    const result = await appendMessages(existing, id);
+    if (!result.persisted) throw new Error("rename-not-synchronized");
+  };
+  const deleteConversation = async (conversation, confirm = true) => {
+    if (confirm && !window.confirm(`Xóa hội thoại "${conversation.customTitle || conversation.title || "Trò chuyện mới"}"? Thao tác này không xóa tài liệu hoặc công việc.`)) return;
+    const id = conversation.id, ownerId = auth.currentUser?.uid;
+    if (!ownerId || deletedConversationsRef.current.has(id)) return;
+    deletedConversationsRef.current.add(id); requestManager.cancel(id);
+    try {
+      await conversationStoreRef.current.persist(id, async () => {
+        if (auth.currentUser?.uid !== ownerId) throw new Error("account-changed");
+        if (remoteConversationIdsRef.current.has(id)) await deleteDoc(doc(db, "chatConversations", id));
+      });
+      if (auth.currentUser?.uid !== ownerId) return;
+      localStorage.setItem(LOCAL_CHAT_STORAGE_KEY, JSON.stringify(getLocalConversations().filter(item => item.id !== id)));
+      conversationStoreRef.current.delete(id); conversationMetaRef.current.delete(id); remoteConversationIdsRef.current.delete(id);
+      setConversations(current => current.filter(item => item.id !== id));
+      if (activeConversationRef.current === id) {
+        const next = conversations.find(item => item.id !== id && !deletedConversationsRef.current.has(item.id));
+        if (next) handleSelectConversation(next);
+        else { setActiveConversationId(""); setVisibleMessages(defaultMessages); setMessage(""); }
+      }
+    } catch (error) { deletedConversationsRef.current.delete(id); throw error; }
   };
 
   const handleSelectConversation = (conversation) => {
+    setEditingTurn(null);
     setActiveConversationId(conversation.id);
-    setMessages(
-      Array.isArray(conversation.messages) &&
-        conversation.messages.length > 0
-        ? conversation.messages
-        : defaultMessages
-    );
+    setMessage(conversationDraftsRef.current.get(conversation.id) || "");
+    setPendingMutationReview(null); setPendingCalendarReview(null); pendingScheduleTaskRef.current = null;
+    closeTaskDraftReview();
+    setMessages(conversationStoreRef.current.get(conversation.id) || (conversation.messages?.length ? conversation.messages : defaultMessages));
   };
 
   const handleAssistantFeedback = async (assistantMessage, rating) => {
@@ -621,7 +584,7 @@ function Chat() {
       (item) => item.messageId !== assistantMessage.id
     );
 
-    saveLocalFeedback([feedbackItem, ...currentFeedback]);
+    try { saveLocalFeedback([feedbackItem, ...currentFeedback]); } catch { console.warn("Feedback device storage unavailable"); }
     setFeedbackByMessageId((current) => ({
       ...current,
       [assistantMessage.id]: rating,
@@ -651,48 +614,39 @@ function Chat() {
         userEmail: auth.currentUser.email,
         createdAt: serverTimestamp(),
       });
-    } catch (error) {
-      console.warn("Save chat feedback error:", error);
+    } catch {
+      console.warn("Save chat feedback error:");
     }
   };
 
   useEffect(() => {
+    let active = true;
+    const uid = chatUser?.uid;
     async function fetchTasks() {
-      if (!auth.currentUser) {
+      if (!uid) {
         setDocuments(getLocalDocuments());
         return;
       }
 
       try {
-        const calendarEventQuery = query(
-          collection(db, "calendarEvents"),
-          where("userId", "==", auth.currentUser.uid)
-        );
-
-        const calendarEventSnapshot = await getDocs(calendarEventQuery);
-        const calendarEventData = calendarEventSnapshot.docs.map((eventDoc) => ({
-          id: eventDoc.id,
-          ...eventDoc.data(),
-        }));
-
-        setCalendarEvents(calendarEventData);
-
         try {
-          const userSnapshot = await getDoc(doc(db, "users", auth.currentUser.uid));
+          const userSnapshot = await getDoc(doc(db, "users", uid));
+          if (!active) return;
           setAppSettings({
             ...DEFAULT_CHAT_SETTINGS,
             ...(userSnapshot.data()?.settings || {}),
           });
-        } catch (error) {
-          console.warn("Get chat settings error:", error);
+        } catch {
+          console.warn("Get chat settings error:");
         }
 
         const documentQuery = query(
           collection(db, "documents"),
-          where("userId", "==", auth.currentUser.uid)
+          where("userId", "==", uid)
         );
 
         const documentSnapshot = await getDocs(documentQuery);
+        if (!active) return;
 
         const documentData = documentSnapshot.docs.map((documentDoc) => ({
           id: documentDoc.id,
@@ -720,14 +674,16 @@ function Chat() {
               )
           ),
         ]);
-      } catch (error) {
-        console.error("Get chat tasks error:", error);
+      } catch {
+        if (!active) return;
+        console.error("Get chat tasks error:");
         setDocuments(getLocalDocuments());
       }
     }
 
     fetchTasks();
-  }, []);
+    return () => { active = false; };
+  }, [chatUser?.uid]);
 
   useEffect(() => {
     const feedbackMap = {};
@@ -742,22 +698,28 @@ function Chat() {
   }, []);
 
   useEffect(() => {
+    let active = true;
+    const uid = chatUser?.uid;
     async function fetchConversations() {
-      if (!auth.currentUser) {
+      if (!uid) {
         return;
       }
 
       try {
+        setLoadingConversations(true); setHistoryListError("");
         const conversationQuery = query(
           collection(db, "chatConversations"),
-          where("userId", "==", auth.currentUser.uid)
+          where("userId", "==", uid)
         );
+        const versions = new Map([...conversationMetaRef.current].map(([id, meta]) => [id, meta.writeVersion || 0]));
         const snapshot = await getDocs(conversationQuery);
+        if (!active) return;
         const conversationData = snapshot.docs
           .map((conversationDoc) => ({
-            id: conversationDoc.id,
             ...conversationDoc.data(),
+            id: conversationDoc.id,
           }))
+          .filter(item => !deletedConversationsRef.current.has(item.id))
           .sort((firstConversation, secondConversation) => {
             const firstTime =
               firstConversation.updatedAt?.toMillis?.() ||
@@ -770,14 +732,21 @@ function Chat() {
 
             return secondTime - firstTime;
           });
+        for (const item of conversationData) { remoteConversationIdsRef.current.add(item.id); const meta = conversationMetaRef.current.get(item.id) || {}; conversationMetaRef.current.set(item.id, { ...meta, customTitle: (meta.writeVersion || 0) !== (versions.get(item.id) || 0) ? meta.customTitle || "" : item.customTitle || "" }); }
+        const restore = items => {
+          let stored;
+          try { stored = localStorage.getItem(`tamcam_chat_active_${uid}`); } catch { /* Use the newest available conversation. */ }
+          const selected = items.find(item => item.id === activeConversationRef.current) || items.find(item => item.id === stored) || items[0];
+          if (selected) { setActiveConversationId(selected.id); setMessages(selected.messages?.length ? selected.messages : defaultMessages); setMessage(conversationDraftsRef.current.get(selected.id) || ""); }
+        };
 
         if (conversationData.length === 0) {
           const localConversations = getLocalConversations();
 
           if (localConversations.length > 0) {
             setConversations(localConversations);
-            setActiveConversationId(localConversations[0].id);
-            setMessages(localConversations[0].messages || defaultMessages);
+            for (const item of localConversations) conversationMetaRef.current.set(item.id, { customTitle: item.customTitle || "" });
+            restore(localConversations);
             return;
           }
 
@@ -786,26 +755,20 @@ function Chat() {
         }
 
         const localConversations = getLocalConversations();
-        const mergedConversations = [
-          ...conversationData,
-          ...localConversations.filter(
-            (localConversation) =>
-              !conversationData.some(
-                (conversation) => conversation.id === localConversation.id
-              )
-          ),
-        ];
+        const mergedConversations = mergeConversationSnapshots(conversationData, localConversations).filter(item => !deletedConversationsRef.current.has(item.id)).map(item => {
+          const meta = conversationMetaRef.current.get(item.id);
+          return (meta?.writeVersion || 0) !== (versions.get(item.id) || 0) ? { ...item, messages: conversationStoreRef.current.get(item.id) || item.messages, customTitle: meta.customTitle || "", title: meta.customTitle || item.title, updatedAtLocal: Date.now() } : item;
+        });
+        for (const item of mergedConversations) conversationStoreRef.current.set(item.id, item.messages || []);
+        for (const item of mergedConversations) if (item.pendingSync) setHistoryErrors(current => ({ ...current, [item.id]: "Hội thoại trên thiết bị chưa được xác nhận đồng bộ. Bạn có thể thử lưu lại." }));
 
-        setConversations(mergedConversations);
-        setActiveConversationId(conversationData[0].id);
-        setMessages(
-          Array.isArray(conversationData[0].messages) &&
-            conversationData[0].messages.length > 0
-            ? conversationData[0].messages
-            : defaultMessages
-        );
-      } catch (error) {
-        console.error("Get chat conversations error:", error);
+        mergedConversations.sort((a, b) => (b.updatedAtLocal || b.updatedAt?.toMillis?.() || 0) - (a.updatedAtLocal || a.updatedAt?.toMillis?.() || 0));
+        for (const item of mergedConversations) conversationMetaRef.current.set(item.id, { ...conversationMetaRef.current.get(item.id), customTitle: item.customTitle || "" });
+        setConversations(mergedConversations); restore(mergedConversations);
+      } catch {
+        if (!active) return;
+        console.error("Get chat conversations error:");
+        setHistoryListError("Chưa tải được lịch sử từ tài khoản. Các hội thoại trên thiết bị vẫn được giữ lại.");
         const localConversations = getLocalConversations();
 
         if (localConversations.length > 0) {
@@ -819,14 +782,9 @@ function Chat() {
       }
     }
 
-    fetchConversations();
-  }, []);
-
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({
-      behavior: "smooth",
-    });
-  }, [messages]);
+    fetchConversations().finally(() => { if (active) setLoadingConversations(false); });
+    return () => { active = false; };
+  }, [chatUser?.uid, historyAttempt]);
 
   const getIncompleteSteps = (task) => {
     const checklist =
@@ -1375,8 +1333,7 @@ function Chat() {
     const text = normalizeIntentText(userMessage);
     const activeTasks = candidates.filter(
       (task) =>
-        !task.completed &&
-        task.status !== "Completed"
+        isTaskActive(task)
     );
 
     const exactMatch = activeTasks.find((task) => {
@@ -1452,49 +1409,15 @@ function Chat() {
     ];
   };
 
-  const saveTaskUpdates = async (task, updatedFields) => {
-    const canSyncToFirebase =
-      task?.id &&
-      !String(task.id).startsWith("local-") &&
-      !String(task.source || "").includes("temporary");
-
-    if (canSyncToFirebase) {
-      try {
-        const execution = await updateAiTaskWithVerification({
-          user: auth.currentUser,
-          taskId: task.id,
-          updatedFields,
-          actionType: "UPDATE_TASK_SCHEDULE",
-          actionSource: "TamCam AI schedule editor",
-          requestedBy: "chat-local-action",
-          confirmed: true,
-        });
-
-        if (!execution.ok) {
-          throw new Error(execution.error || "Không thể xác minh cập nhật task.");
-        }
-      } catch (error) {
-        console.warn("Could not sync task update to Firebase:", error);
-        return {
-          ok: false,
-          error: error?.message || "Không thể cập nhật task.",
-        };
-      }
-    }
-
-    setTasks((currentTasks) =>
-      currentTasks.map((currentTask) =>
-        currentTask.id === task.id
-          ? {
-              ...currentTask,
-              ...updatedFields,
-            }
-        : currentTask
-      )
-    );
-
+  const saveTaskUpdates = async (task, updatedFields, requestContext = {}) => {
+    requestContext.signal?.throwIfAborted();
     return {
-      ok: true,
+      ok: true, persisted: false, verified: false,
+      proposal: {
+        content: `Mình đã chuẩn bị thay đổi cho "${task.title}". Bạn xem đề xuất và xác nhận trước khi lưu.`,
+        mutationProposal: { actionType: "UPDATE_TASK", taskId: task.id, updatedFields },
+        metadata: responseMetadata({ mode: "local_rule", actions: [{ type: "UPDATE_TASK", status: "proposed" }] }),
+      },
     };
   };
 
@@ -1633,7 +1556,7 @@ function Chat() {
     );
   };
 
-  const handlePendingScheduleReply = async (userMessage) => {
+  const handlePendingScheduleReply = async (userMessage, requestContext = {}) => {
     const pendingTask = pendingScheduleTaskRef.current;
 
     if (!pendingTask) {
@@ -1699,7 +1622,7 @@ function Chat() {
     const recurrence = parseRecurrenceFromMessage(userMessage);
 
     if (confirmsSchedule && !date && !time && !reminder && !recurrence) {
-      pendingScheduleTaskRef.current = null;
+      if (!requestContext.isActiveConversation || requestContext.isActiveConversation()) pendingScheduleTaskRef.current = null;
 
       return `Mình giữ lịch cho "${currentTask.title}" vào ${formatTaskSchedule(
         currentTask
@@ -1733,7 +1656,8 @@ function Chat() {
       updatedFields.recurrence = recurrence;
     }
 
-    const updateResult = await saveTaskUpdates(currentTask, updatedFields);
+    const updateResult = await saveTaskUpdates(currentTask, updatedFields, requestContext);
+    if (updateResult.proposal) return updateResult.proposal;
 
     if (updateResult?.ok === false) {
       return `Tôi chưa chỉnh được lịch cho "${currentTask.title}". ${updateResult.error || "Vui lòng kiểm tra quyền Firestore hoặc thử lại."}`;
@@ -1760,10 +1684,11 @@ function Chat() {
       confirmsSchedule ||
       (updatedTask.startDate && updatedTask.startTime && updatedTask.recurrence);
 
-    pendingScheduleTaskRef.current = shouldFinalizeAfterUpdate
+    if (!requestContext.isActiveConversation || requestContext.isActiveConversation()) pendingScheduleTaskRef.current = shouldFinalizeAfterUpdate
       ? null
       : updatedTask;
 
+    if (!updateResult.persisted) return `Chỉ cập nhật lịch tạm trên thiết bị cho "${updatedTask.title}"; chưa lưu vào tài khoản.`;
     return `Tôi đã chỉnh lịch cho "${updatedTask.title}" thành ${formatTaskSchedule(
       updatedTask
     )}.${updatedRecurrenceText}`;
@@ -3860,10 +3785,11 @@ function Chat() {
     ].join("\n");
   };
 
-  const createDocumentReplyPayload = (document, content) => ({
-    content,
-    suggestedTasks: createDocumentSuggestedTasks(document),
-  });
+  const createDocumentReplyPayload = (document, content) => {
+    const sources = evidenceSources([{ fileName: getDocumentFileName(document, ""), text: getDocumentText(document), retrievalSource: "local-document" }]);
+    return { content, suggestedTasks: createDocumentSuggestedTasks(document), sources,
+      metadata: responseMetadata({ mode: "document_retrieval", sources }) };
+  };
 
   const extractDocumentDeadlines = (documentText) => {
     return splitDocumentParagraphs(documentText)
@@ -4496,7 +4422,7 @@ function Chat() {
       ? latestDocument.tasks
       : [];
     const activeTasks = tasks.filter(
-      (task) => !task.completed && task.status !== "Completed"
+      (task) => isTaskActive(task)
     );
     const sourceTasks = (documentTasks.length > 0 ? documentTasks : activeTasks)
       .filter((task) => task?.title)
@@ -4643,7 +4569,7 @@ function Chat() {
       "Đó là lỗi quyền của Firebase/Firestore.",
       "Nghĩa là app đang cố đọc hoặc lưu dữ liệu vào một collection mà Firestore Rules chưa cho phép tài khoản hiện tại thao tác.",
       "",
-      "Trong trường hợp vừa rồi, file vẫn có thể phân tích được, nhưng bước lưu tài liệu vào lịch sử Firebase bị từ chối. Tôi đã chỉnh để Chat vẫn trả kết quả phân tích và lưu tạm trên máy nếu Firestore chưa cho quyền.",
+      "Nếu lỗi xảy ra ở bước lưu, nội dung có thể chỉ còn trên thiết bị. Cần kiểm tra trạng thái đồng bộ trước khi coi là đã lưu vào tài khoản.",
     ].join("\n");
   };
 
@@ -4728,6 +4654,7 @@ function Chat() {
         );
 
       return {
+        ...createDocumentReplyPayload(document, ""),
         content: [
           `Tôi tìm thấy ${birthdayTasks.length} ngày sinh trong "${getDocumentFileName(document, "tài liệu này")}".`,
           "Tôi đã chuẩn bị các task nhắc sinh nhật như sau:",
@@ -4871,7 +4798,12 @@ function Chat() {
     );
   };
 
-  const handleLocalChatAction = async (userMessage) => {
+  const handleLocalChatAction = async (userMessage, { readOnly = false } = {}) => {
+    if (readOnly) {
+      if (shouldAnswerDocumentQuestion(userMessage)) return answerDocumentQuestion(userMessage);
+      if (productivityIntent(userMessage)) return createAssistantReply(userMessage);
+      return "";
+    }
     const text = normalizeMessage(userMessage);
     const localIntent = classifyLocalChatIntent(userMessage);
     const task = findTaskFromMessage(userMessage);
@@ -4935,11 +4867,10 @@ function Chat() {
         completed: false,
       }));
 
-      await saveTaskUpdates(task, {
-        checklist,
-      });
-
-      return `Tôi đã tạo checklist cho "${task.title}" và lưu vào task của bạn.`;
+      const result = await saveTaskUpdates(task, { checklist });
+      if (result.proposal) return result.proposal;
+      if (!result.ok) return `Chưa lưu được checklist của "${task.title}". ${result.error || "Vui lòng thử lại."}`;
+      return result.persisted ? `Đã lưu và xác minh checklist của "${task.title}".` : `Đã cập nhật checklist tạm trên thiết bị cho "${task.title}"; chưa lưu vào tài khoản.`;
     }
 
     if (
@@ -4960,11 +4891,13 @@ function Chat() {
       const updateResult = await saveTaskUpdates(task, {
         reminder,
       });
+      if (updateResult.proposal) return updateResult.proposal;
 
       if (updateResult?.ok === false) {
         return `Tôi chưa đổi được nhắc nhở của "${task.title}". ${updateResult.error || "Vui lòng kiểm tra quyền Firestore hoặc thử lại."}`;
       }
 
+      if (!updateResult.persisted) return `Chỉ cập nhật nhắc nhở tạm trên thiết bị; chưa lưu vào tài khoản.`;
       return `Tôi đã đổi và xác minh nhắc nhở của "${task.title}" thành ${reminder}.`;
     }
 
@@ -4999,6 +4932,7 @@ function Chat() {
       }
 
       const updateResult = await saveTaskUpdates(task, updatedFields);
+      if (updateResult.proposal) return updateResult.proposal;
 
       const dateText = date ? ` ngày ${formatDate(date)}` : "";
       const timeText = time ? ` lúc ${time}` : "";
@@ -5007,48 +4941,23 @@ function Chat() {
         return `Tôi chưa cập nhật được "${task.title}". ${updateResult.error || "Vui lòng kiểm tra quyền Firestore hoặc thử lại."}`;
       }
 
+      if (!updateResult.persisted) return `Chỉ cập nhật lịch tạm trên thiết bị; chưa lưu vào tài khoản.`;
       return `Tôi đã cập nhật và xác minh "${task.title}"${dateText}${timeText}.`;
     }
 
     return "";
   };
 
-  const createServiceUnavailableReply = (userMessage) => {
-    const text = normalizeIntentText(userMessage);
-
-    if (
-      text.includes("upload") ||
-      text.includes("tai len") ||
-      text.includes("up file")
-    ) {
-      return [
-        "Phần chat AI đang chưa kết nối ổn định, nhưng bạn vẫn có thể upload ở mục Upload Document.",
-        "Sau khi phân tích xong, quay lại đây và hỏi trực tiếp về file đó.",
-      ].join("\n");
-    }
-
-    if (
-      text.includes("tao") ||
-      text.includes("nhac") ||
-      text.includes("lich") ||
-      text.includes("task")
-    ) {
-      return "Mình chưa xử lý được yêu cầu này qua AI service. Bạn có thể nói theo mẫu cụ thể hơn, ví dụ: \"tạo task nộp báo cáo ngày 30/7 lúc 9h\" hoặc \"nhắc tôi mỗi sáng 7h30 check in\".";
-    }
-
-    return [
-      "AI service hiện chưa phản hồi nên mình không dùng câu trả lời mẫu local cho câu hỏi mở này.",
-      "Bạn thử gửi lại sau khi AI service chạy ổn, hoặc hỏi về task, lịch, deadline, file đã upload để mình xử lý bằng dữ liệu trong app.",
-    ].join("\n");
-  };
-
   const createAssistantReply = (userMessage) => {
+    if (productivityIntent(userMessage)) {
+      if (loadingTasks || tasksError || loadingCalendar || calendarError) return "Chưa xác nhận được dữ liệu mới nhất. Vui lòng chờ đồng bộ công việc và lịch rồi thử lại.";
+      return answerProductivityQuestion({ message: userMessage, tasks, events: calendarEvents })?.answer || "";
+    }
     const text = normalizeIntentText(userMessage);
 
     const activeTasks = tasks.filter(
       (task) =>
-        !task.completed &&
-        task.status !== "Completed"
+        isTaskActive(task)
     );
 
     const today = toCalendarIsoDate(new Date());
@@ -5455,11 +5364,11 @@ function Chat() {
           reindexDocumentForRag({
             documentId: documentRef.id,
             authToken: await auth.currentUser.getIdToken(),
-          }).catch((error) => {
-            console.warn("Document semantic reindex unavailable:", error);
+          }).catch(() => {
+            console.warn("Document semantic reindex unavailable:");
           });
-        } catch (error) {
-          console.error("Save uploaded chat document error:", error);
+        } catch {
+          console.error("Save uploaded chat document error:");
         }
       }
 
@@ -5509,14 +5418,15 @@ function Chat() {
             ].slice(0, 10)
           )
         );
-      } catch (error) {
-        console.error("Save local chat document error:", error);
+      } catch {
+        console.error("Save local chat document error:");
       }
 
       appendMessages(
         [
           {
             role: "assistant",
+            metadata: responseMetadata({ mode: "local_rule", conversationId }),
             content: [
               `Đã nhận file "${uploadedDocument.fileName}".`,
               "Mình sẽ chưa phân tích hay tạo workflow tự động.",
@@ -5528,11 +5438,12 @@ function Chat() {
         conversationId
       );
     } catch (error) {
-      console.error("Chat file upload error:", error);
+      console.error("Chat file upload error:");
       appendMessages(
         [
           {
             role: "assistant",
+            metadata: responseMetadata({ mode: "fallback", fallbackReason: "upload_failed", conversationId }),
             content: getChatUploadErrorMessage(error),
           },
         ],
@@ -5541,22 +5452,6 @@ function Chat() {
     } finally {
       setUploadingChatFile(false);
     }
-  };
-
-  const getRecentChatHistory = (pendingUserMessage) => {
-    return [
-      ...messages,
-      {
-        role: "user",
-        content: pendingUserMessage,
-      },
-    ]
-      .filter((item) => item?.role && item?.content)
-      .slice(-8)
-      .map((item) => ({
-        role: item.role,
-        content: String(item.content).slice(0, 1200),
-      }));
   };
 
   const buildRelevantContextForMessage = (pendingUserMessage) => {
@@ -5580,8 +5475,8 @@ function Chat() {
       .slice(0, 6);
   };
 
-  const buildServerDocumentRagContext = async (pendingUserMessage, authToken) => {
-    if (!authToken || documents.length === 0) {
+  const buildServerDocumentRagContext = async (pendingUserMessage, authToken, signal) => {
+    if (!authToken || documents.length === 0 || !shouldAnswerDocumentQuestion(pendingUserMessage)) {
       return {
         items: [],
         status: {
@@ -5601,10 +5496,12 @@ function Chat() {
         documentIds,
         topK: 6,
         authToken,
+        signal,
       });
 
       return {
         items: (result.chunks || []).map((chunk, index) => ({
+          documentId: chunk.documentId || "", chunkId: chunk.id || "", sourceHash: chunk.metadata?.sourceHash || "",
           fileName: chunk.fileName || "Tài liệu",
           documentType: chunk.documentType || "",
           text: chunk.text || "",
@@ -5627,18 +5524,12 @@ function Chat() {
         },
       };
     } catch (error) {
-      console.warn("Document RAG context unavailable:", error);
-      return {
-        items: [],
-        status: {
-          retrievalMode: "unavailable",
-          reason: error?.errorKind || error?.message || "document-rag-unavailable",
-        },
-      };
+      if (error.name === "AbortError" || error.status === 401 || error.status === 403) throw error;
+      throw new ChatRequestError("context_retrieval", "Document retrieval failed");
     }
   };
 
-  const handleImmediateLocalAction = async (userMessage) => {
+  const handleImmediateLocalAction = async (userMessage, requestContext = {}) => {
     const localIntent = classifyLocalChatIntent(userMessage);
     const permissionHelpReply = createPermissionHelpReply(userMessage);
 
@@ -5663,7 +5554,7 @@ function Chat() {
       }
     }
 
-    const pendingScheduleReply = await handlePendingScheduleReply(userMessage);
+    const pendingScheduleReply = await handlePendingScheduleReply(userMessage, requestContext);
 
     if (pendingScheduleReply) {
       return pendingScheduleReply;
@@ -5989,6 +5880,9 @@ function Chat() {
     if (typeof result === "object") {
       return {
         content: String(result.content || result.reply || result.answer || ""),
+        metadata: result.metadata || null,
+        mutationProposal: result.mutationProposal || null,
+        sources: Array.isArray(result.sources) ? result.sources : [],
         suggestedTasks: Array.isArray(result.suggestedTasks)
           ? result.suggestedTasks
               .map((taskDraft, index) =>
@@ -6033,7 +5927,7 @@ function Chat() {
     const sanitizedTask = sanitizeSuggestedTaskDraft(taskDraft);
 
     if (!sanitizedTask) {
-      alert("Task gợi ý này chưa đủ rõ để tạo. Bạn hãy yêu cầu TamCam chia lại task cụ thể hơn nhé.");
+      alert("Công việc gợi ý này chưa đủ rõ để tạo. Bạn hãy yêu cầu TamCam chia lại công việc cụ thể hơn nhé.");
       return;
     }
 
@@ -6069,7 +5963,7 @@ function Chat() {
     const conflicts = findScheduleConflicts(newTask, existingTasks);
 
     if (!auth.currentUser) {
-      alert("Bạn cần đăng nhập trước khi tạo task.");
+      alert("Bạn cần đăng nhập trước khi tạo công việc.");
       return null;
     }
 
@@ -6089,7 +5983,7 @@ function Chat() {
       userId: auth.currentUser.uid,
     };
 
-    if (execution.ok || execution.status === "execution_succeeded_audit_failed") {
+    if (isVerifiedActionResult(execution)) {
       setTasks((currentTasks) =>
         currentTasks.some((task) => task.id === savedTask.id)
           ? currentTasks
@@ -6098,7 +5992,7 @@ function Chat() {
     }
 
     return {
-      savedTask: execution.savedTask ? savedTask : null,
+      savedTask: isVerifiedActionResult(execution) && execution.savedTask ? savedTask : null,
       conflicts,
       execution,
     };
@@ -6124,7 +6018,7 @@ function Chat() {
     const preparedTask = prepareTaskDraftForReview(taskDraft, index);
 
     if (!preparedTask) {
-      alert("Task gợi ý này chưa đủ rõ để tạo. Bạn hãy yêu cầu TamCam chia lại task cụ thể hơn nhé.");
+      alert("Công việc gợi ý này chưa đủ rõ để tạo. Bạn hãy yêu cầu TamCam chia lại công việc cụ thể hơn nhé.");
       return;
     }
 
@@ -6142,7 +6036,7 @@ function Chat() {
       .filter(Boolean);
 
     if (preparedTasks.length === 0) {
-      alert("Các task gợi ý hiện chưa đủ rõ để tạo. Bạn hãy yêu cầu TamCam chia lại task cụ thể hơn nhé.");
+      alert("Các công việc gợi ý hiện chưa đủ rõ để tạo. Bạn hãy yêu cầu TamCam chia lại công việc cụ thể hơn nhé.");
       return;
     }
 
@@ -6155,6 +6049,7 @@ function Chat() {
   };
 
   const closeTaskDraftReview = () => {
+    editingProposalRef.current = null;
     setReviewingTaskDraft(null);
     setReviewTaskQueue([]);
     setReviewTaskQueueIndex(0);
@@ -6444,6 +6339,7 @@ function Chat() {
       {
         id: Date.now(),
         role: "assistant",
+        metadata: actionResultMetadata(execution, "createTask"),
         content:
           actionText +
           (normalizedStatus === AI_ACTION_STATES.COMPLETED ||
@@ -6472,6 +6368,13 @@ function Chat() {
     }
 
     const taskDraft = reviewingTaskDraft;
+    if (editingProposalRef.current) {
+      const ref = editingProposalRef.current;
+      setReviewActionState(AI_ACTION_STATES.EXECUTING);
+      await executeProposal(ref, pickActionFields(taskDraft, TASK_ACTION_FIELDS));
+      if (auth.currentUser?.uid === ref.ownerId && activeConversationRef.current === ref.conversationId) closeTaskDraftReview();
+      return;
+    }
     setReviewActionState(AI_ACTION_STATES.EXECUTING);
     setReviewActionResult(null);
 
@@ -6526,6 +6429,13 @@ function Chat() {
       return;
     }
 
+    if (pendingCalendarReview.proposalRef) {
+      const ref = pendingCalendarReview.proposalRef;
+      setPendingCalendarReview(value => ({ ...value, state: AI_ACTION_STATES.EXECUTING }));
+      await executeProposal(ref, pickActionFields(pendingCalendarReview.draft, EVENT_ACTION_FIELDS));
+      if (auth.currentUser?.uid === ref.ownerId && activeConversationRef.current === ref.conversationId) setPendingCalendarReview(null);
+      return;
+    }
     const eventDraft = normalizeCalendarEventDraft(
       pendingCalendarReview.draft,
       auth.currentUser?.uid || ""
@@ -6545,7 +6455,7 @@ function Chat() {
         event: eventDraft,
         confirmed: true,
       });
-      const normalizedStatus = normalizeServerActionStatus(execution.status);
+      const normalizedStatus = normalizeServerActionStatus(effectiveActionStatus(execution));
 
       if (
         execution.savedEvent &&
@@ -6576,6 +6486,7 @@ function Chat() {
         {
           id: execution.actionId || `calendar-${execution.resourceId || normalizedStatus}`,
           role: "assistant",
+          metadata: actionResultMetadata(execution, "createCalendarEvent"),
           content: getServerResultMessage({
             actionType: "createCalendarEvent",
             result: execution,
@@ -6618,8 +6529,7 @@ function Chat() {
         body: JSON.stringify({
           instruction,
           taskDraft: reviewingTaskDraft,
-          documents,
-          tasks,
+          ...buildSelectiveChatContext({ message: instruction, tasks, documents, userId: auth.currentUser?.uid || "" }),
         }),
         timeoutMs: API_TIMEOUTS.AI,
         source: "task-draft-rewrite",
@@ -6642,8 +6552,8 @@ function Chat() {
         setReviewTaskInstruction("");
         return;
       }
-    } catch (error) {
-      console.warn("AI task draft rewrite failed, using local editor:", error);
+    } catch {
+      console.warn("AI task draft rewrite failed, using local editor:");
     } finally {
       setRewritingTaskDraft(false);
     }
@@ -6778,6 +6688,7 @@ function Chat() {
       {
         id: Date.now(),
         role: "assistant",
+        metadata: { ...responseMetadata({ mode: savedTasks.length ? "database_query" : "local_rule", dataRead: savedTasks.length > 0 }), responseType: "action_result" },
         content: [
           createdCount > 0
             ? `Mình đã tạo và xác minh ${createdCount} task trong Task List/Calendar.`
@@ -6805,8 +6716,9 @@ function Chat() {
     taskId,
     updatedFields = null,
     assistantReply = "",
+    proposalRef = null,
   }) => {
-    const task = tasks.find((item) => item.id === taskId) || null;
+    const task = (String(actionType).toLowerCase().includes("calendar") ? calendarEvents : tasks).find((item) => item.id === taskId) || null;
 
     setPendingMutationReview({
       ...createDraftActionReview({
@@ -6817,6 +6729,7 @@ function Chat() {
       }),
       state: AI_ACTION_STATES.PENDING_CONFIRMATION,
       assistantReply,
+      proposalRef,
     });
 
     return [
@@ -6853,6 +6766,13 @@ function Chat() {
       return;
     }
 
+    if (pendingMutationReview.proposalRef) {
+      const ref = pendingMutationReview.proposalRef;
+      setPendingMutationReview(value => ({ ...value, state: AI_ACTION_STATES.EXECUTING }));
+      await executeProposal(ref, pendingMutationReview.updatedFields || {}, true);
+      if (auth.currentUser?.uid === ref.ownerId && activeConversationRef.current === ref.conversationId) setPendingMutationReview(null);
+      return;
+    }
     setPendingMutationReview((currentReview) => ({
       ...currentReview,
       state: AI_ACTION_STATES.EXECUTING,
@@ -6897,7 +6817,7 @@ function Chat() {
           confirmed: true,
         });
       }
-      const normalizedStatus = normalizeServerActionStatus(execution.status);
+      const normalizedStatus = normalizeServerActionStatus(effectiveActionStatus(execution));
 
       if (
         normalizedStatus === AI_ACTION_STATES.COMPLETED ||
@@ -6944,6 +6864,7 @@ function Chat() {
         {
           id: execution.actionId || execution.id || `mutation-${resourceId}-${normalizedStatus}`,
           role: "assistant",
+          metadata: actionResultMetadata(execution, actionType),
           content: getServerResultMessage({
             actionType,
             result: execution,
@@ -6968,6 +6889,7 @@ function Chat() {
         {
           id: `mutation-${resourceId}-failed`,
           role: "assistant",
+          metadata: actionResultMetadata(execution, actionType),
           content: getServerResultMessage({
             actionType,
             result: execution,
@@ -6978,62 +6900,157 @@ function Chat() {
     }
   };
 
-  const handleSend = async () => {
-  const cleanMessage = message.trim();
-
-  if (!cleanMessage) {
-    return;
-  }
-
-  let conversationId = activeConversationId;
-
-  if (!conversationId) {
-    conversationId = await createConversation(defaultMessages);
-  }
-
-  if (!conversationId) {
-    conversationId = createLocalConversation(defaultMessages);
-  }
-
-  const userMessage = {
-    id: Date.now(),
-    role: "user",
-    content: cleanMessage,
-    createdAt: new Date().toISOString(),
+  const proposalRefFor = (message, proposal) => ({ conversationId: activeConversationRef.current, messageId: message.id,
+    actionId: proposal.actionId, ownerId: auth.currentUser?.uid || "", epoch: historyEpochRef.current });
+  const findProposal = ref => {
+    if (!ref.ownerId || ref.ownerId !== auth.currentUser?.uid || ref.epoch !== historyEpochRef.current) return null;
+    const source = conversationStoreRef.current.get(ref.conversationId)?.find(item => item.id === ref.messageId);
+    const proposals = source ? proposalsForMessage(source) : [];
+    const proposal = proposals.find(item => item.actionId === ref.actionId);
+    return proposal ? { source, proposals, proposal } : null;
+  };
+  const patchProposal = (ref, patch) => {
+    const current = findProposal(ref);
+    if (!current || !mountedRef.current) return;
+    void appendMessages([{ ...current.source, actionProposals: current.proposals.map(item => item.actionId === ref.actionId ? { ...item, ...patch } : item) }], ref.conversationId);
+  };
+  const executeProposal = async (ref, editedPayload = null, deleteConfirmed = false) => {
+    const current = findProposal(ref);
+    const lock = `${ref.ownerId}:${ref.conversationId}:${ref.actionId}`;
+    if (!current || proposalLocks.current.has(lock) || ["completed", "duplicate", "execution_succeeded_audit_failed", "cancelled"].includes(current.proposal.executionStatus)) return;
+    const proposal = current.proposal;
+    const payload = editedPayload || proposal.payload;
+    if (proposal.actionType.startsWith("delete") && !deleteConfirmed) {
+      openMutationActionReview({ actionType: proposal.actionType, taskId: proposal.targetId, proposalRef: ref }); return;
+    }
+    const calendar = proposal.actionType.includes("Calendar"), create = proposal.actionType.startsWith("create");
+    const args = create ? { [calendar ? "event" : "task"]: payload } : { [calendar ? "eventId" : "taskId"]: proposal.targetId, updatedFields: payload };
+    const validation = validateActionArguments(proposal.actionType, args);
+    if (!validation.ok) { patchProposal(ref, { payload, validationErrors: validation.errors }); return; }
+    proposalLocks.current.add(lock);
+    setExecutingProposals(current => ({ ...current, [ref.actionId]: true }));
+    patchProposal(ref, { payload, validationErrors: [], executionStatus: "executing", resultMessage: "Đang kiểm tra và thực hiện hành động…" });
+    try {
+      const common = { user: auth.currentUser, confirmed: true, operationId: ref.actionId };
+      const executors = { createTask: () => createAiTaskWithVerification({ ...common, task: payload }),
+        updateTask: () => updateAiTaskWithVerification({ ...common, taskId: proposal.targetId, updatedFields: payload }),
+        deleteTask: () => deleteAiTaskWithVerification({ ...common, taskId: proposal.targetId }),
+        createCalendarEvent: () => createAiCalendarEventWithVerification({ ...common, event: payload }),
+        updateCalendarEvent: () => updateAiCalendarEventWithVerification({ ...common, eventId: proposal.targetId, updatedFields: payload }),
+        deleteCalendarEvent: () => deleteAiCalendarEventWithVerification({ ...common, eventId: proposal.targetId }) };
+      const execution = await executors[proposal.actionType]();
+      if (!findProposal(ref)) return;
+      const status = execution.status === "executing" ? "unknown_execution_state" : effectiveActionStatus(execution) || "failed";
+      const resultMessage = ["unknown_execution_state", "verification_failed"].includes(status)
+        ? "Chưa xác nhận được kết quả. Bạn có thể kiểm tra lại cùng hành động; ứng dụng giữ nguyên khóa chống ghi trùng."
+        : status === "idempotency_conflict" ? "Nội dung hành động khác với lần gửi trước. Hãy kiểm tra dữ liệu và yêu cầu một đề xuất mới."
+        : getServerResultMessage({ actionType: proposal.actionType, result: execution, taskTitle: payload.title || (calendar ? calendarEvents : tasks).find(item => item.id === proposal.targetId)?.title });
+      patchProposal(ref, { executionStatus: status, result: { status: execution.status || "failed", verified: execution.verified === true,
+        resourceId: execution.resourceId || "", requestId: execution.requestId || "" }, resultMessage });
+      if (isVerifiedActionResult(execution)) { retryTasks(); retryCalendar(); }
+    } catch {
+      patchProposal(ref, { executionStatus: "unknown_execution_state", resultMessage: "Kết nối bị gián đoạn. Chưa xác nhận được kết quả; hãy kiểm tra lại cùng hành động để tránh ghi trùng." });
+    } finally {
+      proposalLocks.current.delete(lock);
+      if (mountedRef.current) setExecutingProposals(current => { const next = { ...current }; delete next[ref.actionId]; return next; });
+    }
+  };
+  const editProposal = (message, proposal) => {
+    const ref = proposalRefFor(message, proposal);
+    if (proposalLocks.current.has(`${ref.ownerId}:${ref.conversationId}:${ref.actionId}`)) return;
+    if (proposal.actionType === "createTask") { openTaskDraftReview(proposal.payload); editingProposalRef.current = ref; }
+    else if (proposal.actionType === "createCalendarEvent") setPendingCalendarReview({ draft: proposal.payload, proposalRef: ref, state: AI_ACTION_STATES.EDITING, result: null, error: "" });
+    else openMutationActionReview({ actionType: proposal.actionType, taskId: proposal.targetId, updatedFields: proposal.payload, proposalRef: ref });
+  };
+  const rejectProposal = (message, proposal) => {
+    const ref = proposalRefFor(message, proposal);
+    if (proposalLocks.current.has(`${ref.ownerId}:${ref.conversationId}:${ref.actionId}`)) return;
+    patchProposal(ref, { executionStatus: "cancelled", resultMessage: "Bạn đã từ chối đề xuất. Ứng dụng không thực hiện thêm thao tác cho đề xuất này." });
   };
 
-  appendMessages([userMessage], conversationId);
-
-  setMessage("");
-
-  try {
+  const revisionFor = () => {
+    const turn = revisableChatTurn(conversationStoreRef.current.get(activeConversationRef.current) || []);
+    return turn ? { userMessageId: turn.user.id, replyId: turn.reply.id, turnId: turn.user.turnId || String(turn.user.id), history: turn.history,
+      previousVersions: [...(turn.reply.previousVersions || []), { content: turn.reply.content, metadata: turn.reply.metadata || {}, createdAt: turn.reply.createdAt || "" }] } : null;
+  };
+  const handleSend = async ({ retry = false, regenerate = false } = {}) => {
+    if (loadingConversations || uploadingChatFile) return;
+    const key = activeConversationRef.current || "__new__";
+    if (deletedConversationsRef.current.has(key)) return;
+    const previous = requestManager.get(key);
+    const revision = !retry && (regenerate || editingTurn?.conversationId === key) ? revisionFor() : null;
+    if ((regenerate || editingTurn) && !revision) return;
+    const cleanMessage = regenerate ? conversationStoreRef.current.get(key)?.find(item => item.id === revision?.userMessageId)?.content || "" : retry ? previous?.input || "" : messageRef.current.trim();
+    if (!cleanMessage) return;
+    if (!retry && !regenerate && !revision && previous?.input === cleanMessage && ["error", "cancelled"].includes(previous.status) && previous.retryable && previous.attempt < 3 && !previous.sideEffectStarted) retry = true;
+    const request = requestManager.begin(key, cleanMessage, { retry, revision, ownerId: auth.currentUser?.uid || "", history: revision?.history || conversationStoreRef.current.get(key) || messages });
+    if (!request) return;
+    const { requestId, startedAt } = request;
+    const signal = request.controller.signal;
+    let conversationId = key;
+    const canAccept = () => requestManager.isCurrent(request) && (auth.currentUser?.uid || "") === request.ownerId && mountedRef.current;
+    const deliverReply = (replyMessages, target = conversationId, terminal = { status: "success" }) => {
+      if (!canAccept()) return;
+      const userMessage = conversationStoreRef.current.get(target)?.find(item => item.id === request.userMessageId);
+      const replies = replyMessages.map(item => ({ ...item, id: request.replyId, replyToMessageId: request.userMessageId,
+        previousVersions: request.previousVersions || [],
+        requestStatus: terminal.status, requestError: terminal.error || "", suggestedTasks: terminal.status === "error" ? [] : item.suggestedTasks || [],
+        calendarDrafts: terminal.status === "error" ? [] : item.calendarDrafts || [],
+        metadata: { ...item.metadata, serverMessageId: item.metadata?.messageId || "", messageId: request.replyId, requestId, conversationId: target } }));
+      void appendMessages([...(userMessage ? [{ ...userMessage, requestStatus: terminal.status }] : []), ...replies], target);
+      requestManager.finish(request, terminal.status, terminal);
+    };
+    try {
+      if (key === "__new__") {
+        conversationId = createLocalConversation(defaultMessages);
+        if (!requestManager.bind(request, conversationId)) return;
+      }
+      if (!regenerate && (!retry || messageRef.current.trim() === cleanMessage)) setMessage("");
+      if (revision) setEditingTurn(null);
+      const previousUser = conversationStoreRef.current.get(conversationId)?.find(item => item.id === request.userMessageId);
+      void appendMessages([{ ...(previousUser || {}), id: request.userMessageId, role: "user", content: cleanMessage,
+        ...(revision && previousUser?.content !== cleanMessage ? { previousQuestions: [...(previousUser.previousQuestions || []), { content: previousUser.content, editedAt: new Date().toISOString() }] } : {}),
+        createdAt: previousUser?.createdAt || new Date().toISOString(), requestStatus: "pending", turnId: request.turnId }], conversationId);
+    if (productivityIntent(cleanMessage)) {
+      const needsCalendar = productivityIntent(cleanMessage) === "DAY";
+      requestManager.phase(request, "processing", needsCalendar ? "calendar" : "tasks");
+      if (loadingTasks || tasksError || (needsCalendar && (loadingCalendar || calendarError))) throw new ChatRequestError("database", "Data not synchronized");
+      const result = answerProductivityQuestion({ message: cleanMessage, tasks, events: calendarEvents });
+      deliverReply([{
+        id: `business-${Date.now()}`, role: "assistant", intent: result?.intent || "DATA_UNAVAILABLE",
+        content: result?.answer || "Chưa xác nhận được dữ liệu mới nhất. Vui lòng chờ đồng bộ công việc và lịch rồi thử lại.",
+        metadata: { ...responseMetadata({ mode: result ? "database_query" : "local_rule", dataRead: Boolean(result), startedAt, requestId, conversationId }), count: result?.count ?? null },
+        createdAt: new Date().toISOString(),
+      }], conversationId);
+      return;
+    }
+    requestManager.phase(request, "processing", "processing");
     const qState = classifyQlState(cleanMessage);
     const qAction = chooseQAction(qTable, qState);
     const qLearningPolicy = describeQPolicy(qTable, qState, qAction);
-    const authToken = auth.currentUser
-      ? await auth.currentUser.getIdToken()
-      : "";
+    if (!auth.currentUser) throw new ChatRequestError("AUTH_REQUIRED", "Authentication required", { retryable: false });
+    const authToken = await auth.currentUser.getIdToken();
+    if (!canAccept()) return;
 
     if (authToken) {
-      const memoryResult = await extractMemoryFromMessage(
-        {
-          message: cleanMessage,
-        },
-        authToken
-      ).catch(() => null);
+      requestManager.phase(request, "processing", "memory");
+      if (!request.memoryAttempted) {
+        request.memoryAttempted = true;
+        if (/ghi nho|hay nho|quen|xoa.*bo nho/.test(normalizeIntentText(cleanMessage))) request.sideEffectStarted = true;
+        request.memoryResult = await extractMemoryFromMessage({ message: cleanMessage, signal }, authToken);
+      }
+      if (!canAccept()) return;
+      const memoryResult = request.memoryResult;
 
       if (memoryResult?.handled && memoryResult.reply) {
-        appendMessages(
+        deliverReply(
           [
             {
-              id: `memory-${conversationId}-${userMessage.id}`,
+              id: `memory-${conversationId}-${request.userMessageId}`,
               role: "assistant",
               content: fixMojibake(memoryResult.reply),
               intent: "MEMORY",
-              metadata: {
-                provider: "server",
-                model: "memory-policy",
-              },
+              metadata: responseMetadata({ mode: "database_query", dataRead: true, startedAt, requestId, conversationId }),
               createdAt: new Date().toISOString(),
               qState,
               qAction,
@@ -7046,7 +7063,9 @@ function Chat() {
       }
     }
 
-    const calendarAgentReply = createCalendarAgentReply(cleanMessage);
+    if (!canAccept()) return;
+    const bypassLocalActions = requiresAiReasoning(cleanMessage) || requestsFalseWriteClaim(cleanMessage);
+    const calendarAgentReply = bypassLocalActions ? null : createCalendarAgentReply(cleanMessage);
 
     if (calendarAgentReply) {
       const assistantMessage = {
@@ -7055,21 +7074,22 @@ function Chat() {
         content: fixMojibake(calendarAgentReply.content),
         calendarDrafts: calendarAgentReply.calendarDrafts || [],
         intent: "LOCAL_CALENDAR_AGENT",
-        metadata: {
-          provider: "local",
-          model: "internal-calendar-agent",
-        },
+        metadata: responseMetadata({ mode: "local_rule", startedAt, requestId, conversationId, actions: [{ type: "CREATE_CALENDAR_EVENT", status: "proposed" }] }),
         createdAt: new Date().toISOString(),
         qState,
         qAction,
       };
 
-      appendMessages([assistantMessage], conversationId);
+      deliverReply([assistantMessage], conversationId);
 
       return;
     }
 
-    const localActionReply = await handleImmediateLocalAction(cleanMessage);
+    const localActionReply = !bypassLocalActions && activeConversationRef.current === conversationId ? await handleImmediateLocalAction(cleanMessage, {
+      signal, onBeforeMutation: () => { request.sideEffectStarted = true; },
+      isActiveConversation: () => activeConversationRef.current === conversationId && canAccept(),
+    }) : null;
+    if (!canAccept()) return;
 
     if (localActionReply) {
       const localPayload = normalizeAssistantResult(localActionReply);
@@ -7077,68 +7097,71 @@ function Chat() {
         id: Date.now() + 1,
         role: "assistant",
         content: fixMojibake(localPayload.content),
+        mutationProposal: localPayload.mutationProposal || null,
         suggestedTasks: localPayload.suggestedTasks,
         calendarDrafts: localPayload.calendarDrafts || [],
         intent: "LOCAL_ACTION",
-        metadata: {
-          provider: "local",
-          model: "frontend-local-action",
-        },
+        metadata: { ...(localPayload.metadata || responseMetadata({ mode: "local_rule" })), requestId, conversationId, latencyMs: Date.now() - startedAt },
         createdAt: new Date().toISOString(),
         qState,
         qAction,
       };
 
-      appendMessages([assistantMessage], conversationId);
+      deliverReply([assistantMessage], conversationId);
 
       return;
     }
 
-    const serverContextResult = authToken
-      ? await buildServerContext(
-          {
-            message: cleanMessage,
-            conversationId,
-          },
-          authToken
-        ).catch(() => null)
-      : null;
+    let serverContextResult;
+    if (needsPersonalContext(cleanMessage, request.history)) {
+      requestManager.phase(request, "retrieving_context", "context");
+      try { serverContextResult = await buildServerContext({ message: cleanMessage, conversationId, signal }, authToken); }
+      catch (error) { if (signal.aborted || error.status === 401 || error.status === 403) throw error; throw new ChatRequestError("context_retrieval", "Context retrieval failed"); }
+    }
+    if (!canAccept()) return;
     const contextBundle = serverContextResult?.context || null;
-    const serverDocumentRag = await buildServerDocumentRagContext(
-      cleanMessage,
-      authToken
-    );
-    const localDocumentContext = buildRelevantContextForMessage(cleanMessage);
+    let serverDocumentRag = { items: [], status: { retrievalMode: "unavailable", reason: "not-requested" } };
+    if (documents.length && shouldAnswerDocumentQuestion(cleanMessage)) {
+      requestManager.phase(request, "retrieving_context", "documents");
+      try { serverDocumentRag = await buildServerDocumentRagContext(cleanMessage, authToken, signal); }
+      catch (error) { if (signal.aborted || error.status === 401 || error.status === 403) throw error; throw new ChatRequestError("context_retrieval", "Document retrieval failed"); }
+    }
+    if (!canAccept()) return;
+    const localDocumentContext = !auth.currentUser && shouldAnswerDocumentQuestion(cleanMessage) ? buildRelevantContextForMessage(cleanMessage) : [];
+    const selectiveContext = buildSelectiveChatContext({
+      message: cleanMessage, tasks, events: calendarEvents, documents,
+      history: [...request.history, { role: "user", content: cleanMessage }], relevantContext: [...(serverDocumentRag.items || []), ...localDocumentContext],
+      contextBundle, userId: auth.currentUser?.uid || "",
+    });
+    requestManager.phase(request, "processing", "response");
     const rawChatResponse = await sendChatMessage({
+      signal,
       aiServiceBaseUrl: AI_SERVICE_BASE_URL,
+      requestId,
       message: cleanMessage,
       conversationId,
       userId: auth.currentUser?.uid || "",
       authToken,
-      tasks,
-      documents,
-      history: getRecentChatHistory(cleanMessage),
-      relevantContext: [
-        ...(serverDocumentRag.items || []),
-        ...localDocumentContext,
-      ].slice(0, 8),
+      ...selectiveContext,
       retrievalStatus: serverDocumentRag.status,
-      feedbackMemory: buildFeedbackMemory(),
       qLearningPolicy,
-      conversationSummary: getActiveConversationSummary(conversationId),
-      userProfile: {
-        displayName: auth.currentUser?.displayName || "",
-        email: auth.currentUser?.email || "",
-      },
-      contextBundle,
-      persistentMemory: contextBundle?.userMemoryContext?.memories || [],
     });
+    if (!canAccept()) return;
     const data = normalizeChatResponse(rawChatResponse);
+    if (["provider_unavailable", "invalid_provider_response"].includes(data.metadata?.fallbackReason)) {
+      const failure = new ChatRequestError("provider_unavailable", "Provider unavailable"); failure.response = data; throw failure;
+    }
+    data.metadata = data.metadata.provenanceVersion === 1 ? { ...data.metadata } : responseMetadata({ mode: "unknown" });
+    data.metadata = { ...data.metadata, requestId, conversationId, serverLatencyMs: data.metadata.latencyMs, latencyMs: Date.now() - startedAt };
 
 let assistantReply = appendConfidenceText(
   fixMojibake(data.reply || data.answer || ""),
   data.confidenceLevel
 );
+if (unverifiedWriteClaim(assistantReply)) {
+  assistantReply = "Mình chưa ghi thay đổi vào dữ liệu. Bạn cần xem và xác nhận đề xuất trước khi lưu.";
+  data.metadata = replaceResponseOrigin(data.metadata, { mode: "fallback", fallbackReason: "unverified_write_claim_removed", startedAt });
+}
 let suggestedTasks = Array.isArray(data.suggestedTasks)
   ? data.suggestedTasks
   : [];
@@ -7146,68 +7169,8 @@ let calendarDrafts = Array.isArray(data.calendarDrafts)
   ? data.calendarDrafts
   : [];
 
-if (
-  data.intent === "UPDATE_TASK" &&
-  data.taskId &&
-  data.updatedFields
-) {
-  assistantReply = openMutationActionReview({
-    actionType: "UPDATE_TASK",
-    taskId: data.taskId,
-    updatedFields: data.updatedFields,
-    assistantReply,
-  });
-}
-
-if (
-  data.intent === "COMPLETE_TASK" &&
-  data.taskId &&
-  data.updatedFields
-) {
-  assistantReply = openMutationActionReview({
-    actionType: "COMPLETE_TASK",
-    taskId: data.taskId,
-    updatedFields: data.updatedFields,
-    assistantReply,
-  });
-}
-
-if (
-  data.intent === "REOPEN_TASK" &&
-  data.taskId &&
-  data.updatedFields
-) {
-  assistantReply = openMutationActionReview({
-    actionType: "REOPEN_TASK",
-    taskId: data.taskId,
-    updatedFields: data.updatedFields,
-    assistantReply,
-  });
-}
-
-if (
-  data.intent === "GENERATE_CHECKLIST" &&
-  data.taskId &&
-  data.updatedFields
-) {
-  assistantReply = openMutationActionReview({
-    actionType: "GENERATE_CHECKLIST",
-    taskId: data.taskId,
-    updatedFields: data.updatedFields,
-    assistantReply,
-  });
-}
-
-if (
-  data.intent === "DELETE_TASK" &&
-  data.taskId
-) {
-  assistantReply = openMutationActionReview({
-    actionType: "DELETE_TASK",
-    taskId: data.taskId,
-    assistantReply,
-  });
-}
+const mutationProposal = ["UPDATE_TASK", "COMPLETE_TASK", "REOPEN_TASK", "GENERATE_CHECKLIST", "DELETE_TASK"].includes(data.intent) && data.taskId
+  ? { actionType: data.intent, taskId: data.taskId, ...(data.updatedFields ? { updatedFields: data.updatedFields } : {}) } : null;
 
 if (data.task) {
   if (!auth.currentUser) {
@@ -7250,6 +7213,8 @@ if (
   if (localTaskPayload.content) {
     assistantReply = localTaskPayload.content;
     suggestedTasks = localTaskPayload.suggestedTasks;
+    data.metadata = replaceResponseOrigin(data.metadata, { mode: "fallback", fallbackReason: "weak_answer_replaced_with_local_draft", startedAt, actions: [{ type: "CREATE_TASK", status: "proposed" }] });
+    data.sources = []; data.structuredActions = []; data.calendarPlan = null; data.intent = "LOCAL_ACTION";
   }
 }
 
@@ -7260,6 +7225,8 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
 
   if (documentFallback.content) {
     assistantReply = documentFallback.content;
+    data.metadata = replaceResponseOrigin(data.metadata, { mode: "fallback", sources: documentFallback.sources || [], fallbackReason: "weak_answer_replaced_with_document_extract", startedAt });
+    data.sources = data.metadata.sources; data.structuredActions = []; data.calendarPlan = null; data.intent = "LOCAL_DOCUMENT_FALLBACK";
     suggestedTasks =
       documentFallback.suggestedTasks.length > 0
         ? documentFallback.suggestedTasks
@@ -7274,7 +7241,8 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
       suggestedTasks,
       calendarDrafts,
       intent: data.intent,
-      model: data.metadata?.model || data.model || "",
+      mutationProposal,
+      model: data.metadata?.model || "",
       sources: data.sources || [],
       suggestedActions: data.suggestedActions || [],
       structuredActions: data.structuredActions || [],
@@ -7294,44 +7262,58 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
       qAction,
     };
 
-    appendMessages([assistantMessage], conversationId);
+    deliverReply([assistantMessage], conversationId);
   } catch (error) {
-    console.error(
-      "Chat AI error:",
-      error
-    );
-
-    const fallbackReply =
-      (await handleLocalChatAction(cleanMessage)) ||
-      createAiServiceErrorReply(error, cleanMessage);
-    const fallbackPayload = normalizeAssistantResult(fallbackReply);
-
-    const errorMessage = {
-      id: Date.now() + 1,
-      role: "assistant",
-      content:
-          "Tôi không thể xử lý yêu cầu. Vui lòng kiểm tra TamCam AI Service hoặc kết nối Firestore.",
-      intent: "ERROR_FALLBACK",
-      metadata: {
-        provider: "local",
-        errorKind: getApiErrorKind(error),
-      },
-      createdAt: new Date().toISOString(),
-      qState: classifyQlState(cleanMessage),
-      qAction: "direct_answer",
-    };
-
-    errorMessage.content = fixMojibake(fallbackPayload.content);
-    errorMessage.suggestedTasks = fallbackPayload.suggestedTasks;
-
-    appendMessages([errorMessage], conversationId);
+    if (!canAccept()) return;
+    const failure = chatRequestError(error);
+    const basic = error.response || (!request.sideEffectStarted ? await handleLocalChatAction(cleanMessage, { readOnly: true }).catch(() => null) : null);
+    if (!canAccept()) return;
+    const fallback = normalizeAssistantResult(basic);
+    const content = [error.response ? "" : failure.message || createAiServiceErrorReply(error), fallback.content, request.sideEffectStarted ? "Một thao tác đã được gửi và có thể vẫn hoàn tất. Hãy kiểm tra dữ liệu trước khi gửi lại; ứng dụng không tự lặp thao tác đó." : ""].filter(Boolean).join("\n\n");
+    const metadata = error.response?.metadata?.provenanceVersion === 1
+      ? { ...error.response.metadata, processingMode: "fallback", answerGeneratedByLlm: false, provider: "", model: "" }
+      : responseMetadata({ mode: "fallback", fallbackReason: failure.code, sources: fallback.sources || [], requestId, conversationId, startedAt });
+    deliverReply([{ role: "assistant", content, intent: "ERROR_FALLBACK", metadata }], conversationId,
+      { status: "error", error: failure.message, failureCode: failure.code, retryable: failure.retryable && !request.sideEffectStarted });
+    const existingDraft = activeConversationRef.current === conversationId ? messageRef.current : conversationDraftsRef.current.get(conversationId) || "";
+    if (!existingDraft.trim()) {
+      conversationDraftsRef.current.set(conversationId, cleanMessage);
+      if (activeConversationRef.current === conversationId) setMessage(cleanMessage);
+    }
+  } finally {
+    requestManager.finish(request, "success"); // Early local returns also release the synchronous lock.
   }
 };
 
+  const handleCancelRequest = (id = activeConversationRef.current) => {
+    const request = requestManager.cancel(id || activeConversationRef.current || "__new__");
+    if (!request || (auth.currentUser?.uid || "") !== request.ownerId) return;
+    const draft = activeConversationRef.current === request.conversationId ? messageRef.current : conversationDraftsRef.current.get(request.conversationId) || "";
+    if (!draft.trim()) { conversationDraftsRef.current.set(request.conversationId, request.input); if (activeConversationRef.current === request.conversationId) setMessage(request.input); }
+    const user = conversationStoreRef.current.get(request.conversationId)?.find(item => item.id === request.userMessageId);
+    void appendMessages([...(user ? [{ ...user, requestStatus: "cancelled" }] : []), {
+      id: request.replyId, role: "assistant", replyToMessageId: request.userMessageId, requestStatus: "cancelled", previousVersions: request.previousVersions || [],
+      content: request.sideEffectStarted ? "Đã dừng chờ phản hồi. Một thao tác đã gửi có thể vẫn hoàn tất; hãy kiểm tra dữ liệu trước khi gửi lại."
+        : "Đã dừng chờ phản hồi. Yêu cầu đã gửi có thể vẫn được dịch vụ xử lý; ứng dụng sẽ bỏ qua kết quả đến muộn.",
+      metadata: { ...responseMetadata({ mode: "local_rule", fallbackReason: "request_cancelled", requestId: request.requestId, conversationId: request.conversationId, messageId: request.replyId }), serverOutcome: "unconfirmed" },
+    }], request.conversationId);
+  };
+
+  const handleRetryRequest = (id = activeConversationRef.current) => {
+    if (id !== activeConversationRef.current) return;
+    const request = requestManager.get(id);
+    if (request?.failureCode === "database") {
+      if (tasksError || calendarError) { retryTasks(); retryCalendar(); return; }
+      if (loadingTasks || loadingCalendar) return;
+    }
+    void handleSend({ retry: true });
+  };
+
   const handleKeyDown = (event) => {
+    if (window.matchMedia?.("(pointer: coarse)").matches) return;
     if (
       event.key === "Enter" &&
-      !event.shiftKey
+      !event.shiftKey && !event.isComposing && !event.nativeEvent?.isComposing && !event.repeat
     ) {
       event.preventDefault();
       handleSend();
@@ -7413,19 +7395,19 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
           }))
       : [];
     const statusLabel = {
-      GET_CALENDAR_EVENTS: "Kiểm tra lịch",
-      FIND_FREE_TIME: "Tìm giờ rảnh",
-      CREATE_STUDY_PLAN: "Tạo kế hoạch",
-      CREATE_CALENDAR_EVENTS: "Tạo sự kiện",
+      GET_CALENDAR_EVENTS: "Ngữ cảnh lịch",
+      FIND_FREE_TIME: "Ước tính giờ rảnh",
+      CREATE_STUDY_PLAN: "Kế hoạch nháp",
+      CREATE_CALENDAR_EVENTS: "Đề xuất sự kiện",
     };
 
     return (
-      <div className="mt-3 rounded-2xl border border-pink-100 bg-white px-4 py-3 shadow-sm">
+      <div className="mt-3 rounded-2xl border border-gray-200 bg-white px-4 py-3 shadow-sm">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2 text-sm font-bold text-gray-900">
               <CalendarDays size={16} className="text-pink-500" />
-              <span>Kế hoạch Calendar nháp</span>
+              <span>Kế hoạch Lịch nháp</span>
             </div>
             <p className="mt-1 text-sm text-gray-500">
               {events.length} lịch • {calendarPlan?.timezone || "Asia/Ho_Chi_Minh"}
@@ -7446,10 +7428,10 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
               >
                 {statusLabel[status.type] || status.type}:{" "}
                 {status.status === "completed"
-                  ? "xong"
+                  ? "đã xử lý bản nháp"
                   : status.status === "needs_confirmation"
                     ? "chờ xác nhận"
-                    : status.status}
+                    : "chờ xử lý"}
               </span>
             ))}
           </div>
@@ -7529,8 +7511,8 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
               <span
                 className={`mt-1 inline-flex h-4 w-4 flex-shrink-0 items-center justify-center rounded border ${
                   checklist[1]
-                    ? "border-pink-500 bg-pink-500 text-white"
-                    : "border-pink-200 bg-white"
+                    ? "border-gray-700 bg-gray-700 text-white"
+                    : "border-gray-300 bg-white"
                 }`}
               >
                 {checklist[1] ? "✓" : ""}
@@ -7544,7 +7526,7 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
         if (bullet) {
           return (
             <div key={index} className="mt-1.5 flex items-start gap-2">
-              <span className="mt-2 h-1.5 w-1.5 flex-shrink-0 rounded-full bg-pink-400" />
+              <span className="mt-2 h-1.5 w-1.5 flex-shrink-0 rounded-full bg-gray-400" />
               <span>{bullet[1]}</span>
             </div>
           );
@@ -7554,7 +7536,7 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
         if (numbered) {
           return (
             <div key={index} className="mt-1.5 flex items-start gap-2">
-              <span className="mt-0.5 inline-flex h-6 min-w-6 flex-shrink-0 items-center justify-center rounded-full bg-pink-50 px-2 text-xs font-bold text-pink-600">
+              <span className="mt-0.5 inline-flex h-6 min-w-6 flex-shrink-0 items-center justify-center text-xs font-medium text-gray-500">
                 {numbered[1]}
               </span>
               <span>{numbered[2]}</span>
@@ -7572,7 +7554,7 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
 
   return (
     <>
-    <div className="ui-panel h-full min-h-[520px] p-0 overflow-hidden flex flex-col">
+    <div className="chat-basic rounded-2xl border border-pink-100 bg-white">
       <ChatHeader
         loadingTasks={loadingTasks}
         taskCount={tasks.length}
@@ -7580,6 +7562,7 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
         onRetryTasks={retryTasks}
         onClearChatHistory={handleClearChatHistory}
         onNewConversation={handleNewConversation}
+        onManageConversations={() => setHistoryOpen(true)}
       />
 
       <ConversationTabs
@@ -7595,12 +7578,27 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
       />
 
       <ChatMessages
+        conversationId={activeConversationId}
+        revisableUserId={revisableChatTurn(messages)?.user.id}
+        revisableReplyId={revisableChatTurn(messages)?.reply.id}
+        onRegenerate={() => handleSend({ regenerate: true })}
+        onEditQuestion={item => { setEditingTurn({ conversationId: activeConversationId, draftBefore: messageRef.current }); setMessage(item.content); }}
+        executingProposalIds={Object.keys(executingProposals)}
+        actionTargets={{ tasks, calendarEvents }}
+        onConfirmProposal={(item, proposal) => executeProposal(proposalRefFor(item, proposal))}
+        onEditProposal={editProposal}
+        onRejectProposal={rejectProposal}
         messages={messages}
+        requestState={currentRequest}
+        onRetryRequest={() => handleRetryRequest(activeConversationId)}
+        persistenceError={historyErrors[activeConversationId] || ""}
+        onRetrySave={retrySaveHistory}
+        onOpenMutationProposal={item => openMutationActionReview({ ...item.mutationProposal, assistantReply: item.content })}
         messagesEndRef={messagesEndRef}
         feedbackByMessageId={feedbackByMessageId}
         renderFormattedMessage={renderFormattedMessage}
         renderCalendarPlanPreview={renderCalendarPlanPreview}
-        getAssistantTraceLabel={getAssistantTraceLabel}
+        developerMode={import.meta.env.DEV && import.meta.env.VITE_CHAT_DEVELOPER_MODE === "true"}
         onAssistantFeedback={handleAssistantFeedback}
         onOpenCalendarReview={(eventDraft) =>
           setPendingCalendarReview({
@@ -7615,14 +7613,12 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
         openTaskDraftReviewQueue={openTaskDraftReviewQueue}
       />
 
-      <ChatQuickActions
-        loading={loadingTasks}
-        error={tasksError}
-        taskCount={tasks.length}
-        onPrompt={setMessage}
-      />
-
       <ChatComposer
+        editingLabel={editingTurn ? "Chỉnh sửa câu hỏi gần nhất" : ""}
+        onCancelEdit={() => { setMessage(editingTurn?.draftBefore || ""); setEditingTurn(null); }}
+        suggestions={!loadingTasks && !tasksError ? <ChatQuickActions loading={loadingTasks} error={tasksError} taskCount={tasks.length}
+          documentName={documents.find(item => item.id && !String(item.id).startsWith("local-doc-"))?.fileName || ""}
+          onPrompt={prompt => { setMessage(prompt); }} /> : null}
         fileInputRef={chatFileInputRef}
         message={message}
         uploadingChatFile={uploadingChatFile}
@@ -7630,9 +7626,15 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
         onFileButtonClick={() => chatFileInputRef.current?.click()}
         onMessageChange={setMessage}
         onKeyDown={handleKeyDown}
-        onSend={handleSend}
+        onSend={() => handleSend()}
+        isSending={isSending}
+        disabled={loadingConversations}
+        onCancel={() => handleCancelRequest(activeConversationId)}
       />
     </div>
+    {historyOpen && <ConversationManager conversations={conversations} activeId={activeConversationId} onSelect={handleSelectConversation}
+      onClose={() => setHistoryOpen(false)} onRename={renameConversation} onDelete={deleteConversation} onClear={handleClearChatHistory}
+      loading={loadingConversations} error={historyListError} onRetry={() => setHistoryAttempt(value => value + 1)} />}
     <CreatedTaskPreview
       preview={createdTaskPreview}
       formatTaskSchedule={formatTaskSchedule}
@@ -7640,16 +7642,16 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
     />
     {reviewingTaskDraft && (
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4 py-6">
-        <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl border border-pink-100 bg-white shadow-2xl">
-          <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-pink-100 bg-white px-6 py-4">
+        <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-gray-200 bg-white shadow-2xl">
+          <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-gray-200 bg-white px-6 py-4">
             <div>
               <h2 className="text-lg font-semibold text-gray-900">
-                Duyệt task trước khi tạo
+                Duyệt công việc trước khi tạo
               </h2>
               <p className="text-sm text-gray-500">
                 {reviewTaskQueue.length > 0
-                  ? `Task ${reviewTaskQueueIndex + 1}/${reviewTaskQueue.length}. Bạn có thể sửa, tạo hoặc bỏ qua rồi chuyển sang task kế tiếp.`
-                  : "Bạn có thể sửa lại nội dung AI đề xuất trước khi lưu vào Task List/Calendar."}
+                  ? `Công việc ${reviewTaskQueueIndex + 1}/${reviewTaskQueue.length}. Bạn có thể sửa, tạo hoặc bỏ qua rồi chuyển sang công việc kế tiếp.`
+                  : "Bạn có thể sửa lại nội dung AI đề xuất trước khi lưu vào Danh sách công việc/Lịch."}
               </p>
             </div>
 
@@ -7658,7 +7660,7 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
                 <button
                   type="button"
                   onClick={undoReviewingTaskChange}
-                  className="h-10 rounded-xl border border-pink-100 px-3 text-sm font-semibold text-pink-600 hover:bg-pink-50"
+                  className="h-10 rounded-xl border border-gray-200 px-3 text-sm font-semibold text-pink-600 hover:bg-pink-50"
                 >
                   Hoàn tác
                 </button>
@@ -7666,7 +7668,7 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
               <button
                 type="button"
                 onClick={closeTaskDraftReview}
-                className="h-10 w-10 rounded-xl border border-pink-100 text-gray-500 hover:bg-pink-50"
+                className="h-10 w-10 rounded-xl border border-gray-200 text-gray-500 hover:bg-pink-50"
                 title="Đóng"
               >
                 x
@@ -7677,14 +7679,14 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
           <div className="space-y-4 px-6 py-5">
             <label className="block">
               <span className="text-sm font-semibold text-gray-700">
-                Tên task
+                Tên công việc
               </span>
               <input
                 value={reviewingTaskDraft.title}
                 onChange={(event) =>
                   updateReviewingTaskField("title", event.target.value)
                 }
-                className="mt-2 w-full rounded-2xl border border-pink-100 px-4 py-3 outline-none focus:border-pink-400"
+                className="mt-2 w-full rounded-2xl border border-gray-200 px-4 py-3 outline-none focus:border-pink-400"
                 maxLength={90}
               />
             </label>
@@ -7723,12 +7725,12 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
                   </p>
                   {reviewActionState === AI_ACTION_STATES.VERIFICATION_FAILED && (
                     <p className="mt-1">
-                      Task chưa được xem là hoàn tất vì server chưa xác minh được dữ liệu sau khi ghi.
+                      Công việc chưa được xem là hoàn tất vì server chưa xác minh được dữ liệu sau khi ghi.
                     </p>
                   )}
                   {reviewActionState === AI_ACTION_STATES.EXECUTION_SUCCEEDED_AUDIT_FAILED && (
                     <p className="mt-1">
-                      Không tự gửi lại thao tác để tránh tạo trùng. Bạn có thể kiểm tra trong Task List.
+                      Không tự gửi lại thao tác để tránh tạo trùng. Bạn có thể kiểm tra trong Danh sách công việc.
                     </p>
                   )}
                 </div>
@@ -7744,11 +7746,11 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
                   updateReviewingTaskField("description", event.target.value)
                 }
                 rows={4}
-                className="mt-2 w-full resize-none rounded-2xl border border-pink-100 px-4 py-3 outline-none focus:border-pink-400"
+                className="mt-2 w-full resize-none rounded-2xl border border-gray-200 px-4 py-3 outline-none focus:border-pink-400"
               />
             </label>
 
-            <div className="rounded-2xl border border-pink-100 bg-pink-50 px-4 py-3">
+            <div className="rounded-2xl border border-gray-200 bg-pink-50 px-4 py-3">
               <label className="block">
                 <span className="text-sm font-semibold text-gray-700">
                   Nhờ TamCam chỉnh nhanh
@@ -7765,8 +7767,8 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
                         applyReviewTaskInstruction();
                       }
                     }}
-                    className="min-w-0 flex-1 rounded-2xl border border-pink-100 bg-white px-4 py-3 outline-none focus:border-pink-400"
-                    placeholder='Ví dụ: "đổi sang sáng mai", "ưu tiên cao", "chia checklist chi tiết hơn"'
+                    className="min-w-0 flex-1 rounded-2xl border border-gray-200 bg-white px-4 py-3 outline-none focus:border-pink-400"
+                    placeholder="Ví dụ: &quot;đổi sang sáng mai&quot;, &quot;ưu tiên cao&quot;, &quot;chia danh sách bước chi tiết hơn&quot;"
                   />
                   <button
                     type="button"
@@ -7805,7 +7807,7 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
                     updateReviewingTaskField("deadline", event.target.value);
                     updateReviewingTaskField("startDate", event.target.value);
                   }}
-                  className="mt-2 w-full rounded-2xl border border-pink-100 px-4 py-3 outline-none focus:border-pink-400"
+                  className="mt-2 w-full rounded-2xl border border-gray-200 px-4 py-3 outline-none focus:border-pink-400"
                 />
               </label>
 
@@ -7819,7 +7821,7 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
                   onChange={(event) =>
                     updateReviewingTaskField("startTime", event.target.value)
                   }
-                  className="mt-2 w-full rounded-2xl border border-pink-100 px-4 py-3 outline-none focus:border-pink-400"
+                  className="mt-2 w-full rounded-2xl border border-gray-200 px-4 py-3 outline-none focus:border-pink-400"
                 />
               </label>
 
@@ -7832,7 +7834,7 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
                   onChange={(event) =>
                     updateReviewingTaskField("priority", event.target.value)
                   }
-                  className="mt-2 w-full rounded-2xl border border-pink-100 px-4 py-3 outline-none focus:border-pink-400"
+                  className="mt-2 w-full rounded-2xl border border-gray-200 px-4 py-3 outline-none focus:border-pink-400"
                 >
                   <option>Thấp</option>
                   <option>Trung bình</option>
@@ -7849,12 +7851,12 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
                 <div className="mt-2 space-y-1">
                   {reviewScheduleConflicts.map((task) => (
                     <p key={task.id || task.title}>
-                      {task.title || "Task khác"} - {formatTaskSchedule(task)}
+                      {task.title || "Công việc khác"} - {formatTaskSchedule(task)}
                     </p>
                   ))}
                 </div>
                 <p className="mt-2 text-amber-800">
-                  Bạn có thể đổi ngày hoặc giờ trước khi tạo task này.
+                  Bạn có thể đổi ngày hoặc giờ trước khi tạo công việc này.
                 </p>
                 {reviewAlternativeTimes.length > 0 && (
                   <div className="mt-3 flex flex-wrap gap-2">
@@ -7884,12 +7886,12 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
             <div>
               <div className="flex items-center justify-between gap-3">
                 <span className="text-sm font-semibold text-gray-700">
-                  Checklist
+                  Danh sách bước
                 </span>
                 <button
                   type="button"
                   onClick={addReviewingTaskStep}
-                  className="rounded-xl border border-pink-100 px-3 py-2 text-sm font-semibold text-pink-600 hover:bg-pink-50"
+                  className="rounded-xl border border-gray-200 px-3 py-2 text-sm font-semibold text-pink-600 hover:bg-pink-50"
                 >
                   Thêm bước
                 </button>
@@ -7903,13 +7905,13 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
                       onChange={(event) =>
                         updateReviewingTaskStep(index, event.target.value)
                       }
-                      className="min-w-0 flex-1 rounded-2xl border border-pink-100 px-4 py-3 outline-none focus:border-pink-400"
+                      className="min-w-0 flex-1 rounded-2xl border border-gray-200 px-4 py-3 outline-none focus:border-pink-400"
                       placeholder={`Bước ${index + 1}`}
                     />
                     <button
                       type="button"
                       onClick={() => removeReviewingTaskStep(index)}
-                      className="h-12 w-12 rounded-2xl border border-pink-100 text-gray-500 hover:bg-pink-50"
+                      className="h-12 w-12 rounded-2xl border border-gray-200 text-gray-500 hover:bg-pink-50"
                       title="Xóa bước"
                     >
                       -
@@ -7920,11 +7922,11 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-end gap-3 border-t border-pink-100 px-6 py-4">
+          <div className="flex flex-wrap items-center justify-end gap-3 border-t border-gray-200 px-6 py-4">
             <button
               type="button"
               onClick={closeTaskDraftReview}
-              className="rounded-2xl border border-pink-100 px-5 py-3 font-semibold text-gray-600 hover:bg-pink-50"
+              className="rounded-2xl border border-gray-200 px-5 py-3 font-semibold text-gray-600 hover:bg-pink-50"
             >
               Hủy
             </button>
@@ -7932,9 +7934,9 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
               <button
                 type="button"
                 onClick={handleSkipReviewedTask}
-                className="rounded-2xl border border-pink-100 px-5 py-3 font-semibold text-pink-600 hover:bg-pink-50"
+                className="rounded-2xl border border-gray-200 px-5 py-3 font-semibold text-pink-600 hover:bg-pink-50"
               >
-                Bỏ qua task này
+                Bỏ qua công việc này
               </button>
             )}
             <button
@@ -7951,7 +7953,7 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
                 : reviewTaskQueue.length > 0 &&
                     reviewTaskQueueIndex < reviewTaskQueue.length - 1
                   ? "Tạo và tiếp tục"
-                  : "Tạo task"}
+                  : "Tạo công việc"}
             </button>
           </div>
         </div>
@@ -7966,6 +7968,7 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
       getServerResultMessage={getServerResultMessage}
     />
     <MutationReviewModal
+      onEditField={(field, value) => setPendingMutationReview(review => ({ ...review, updatedFields: { ...review.updatedFields, [field]: value } }))}
       review={pendingMutationReview}
       onClose={() => closeMutationActionReview()}
       onExecute={executePendingMutationReview}

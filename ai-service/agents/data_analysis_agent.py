@@ -591,7 +591,7 @@ def run_data_analysis_agent(
             "dataAnalysis": data_analysis,
         }
     except Exception as error:
-        print("Data Analysis Agent fallback:", error)
+        print("Data Analysis Agent fallback:", type(error).__name__)
         return {
             **fallback,
             "dataProfile": data_profile,

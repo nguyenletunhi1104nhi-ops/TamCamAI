@@ -31,9 +31,9 @@ def next_week_start(reference: datetime | None = None) -> datetime:
     base = reference or now_vn()
     days_until_monday = (7 - base.weekday()) % 7
     if days_until_monday == 0:
-        days_until_monday = 1
+        days_until_monday = 7
     monday = base + timedelta(days=days_until_monday)
-    return datetime.combine(monday.date(), time(0, 0), VN_TIMEZONE)
+    return datetime.combine(monday.date(), time(0, 0), base.tzinfo or VN_TIMEZONE)
 
 
 def parse_clock(text: str, default_period: str = "evening") -> str | None:
@@ -57,9 +57,9 @@ def parse_clock(text: str, default_period: str = "evening") -> str | None:
     return f"{hour:02d}:{minute:02d}"
 
 
-def iso_at(day, clock: str) -> str:
+def iso_at(day, clock: str, zone=None) -> str:
     hour, minute = [int(part) for part in clock.split(":")]
-    dt = datetime.combine(day, time(hour, minute), VN_TIMEZONE)
+    dt = datetime.combine(day, time(hour, minute), zone or VN_TIMEZONE)
     return dt.isoformat()
 
 

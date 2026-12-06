@@ -1,3 +1,5 @@
+import { isTaskActive } from "./taskState";
+export { isTaskActive } from "./taskState";
 export const WORK_START_MINUTES = 8 * 60;
 export const WORK_END_MINUTES = 21 * 60;
 
@@ -18,11 +20,6 @@ export function normalizeSearchText(value) {
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/\s+/g, " ")
     .trim();
-}
-
-export function isTaskActive(task) {
-  const status = normalizeSearchText(task?.status);
-  return task?.completed !== true && status !== "completed" && status !== "hoan thanh";
 }
 
 export function getEffectiveTaskDate(task, today = new Date()) {

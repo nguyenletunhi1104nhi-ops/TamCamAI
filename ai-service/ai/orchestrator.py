@@ -46,7 +46,10 @@ def orchestrate_chat(payload: dict):
         )
     )
 
-    if references.get("needsClarification"):
+    if references.get("needsClarification") and analysis["primaryIntent"] in {
+        "UPDATE_TASK", "DELETE_TASK", "COMPLETE_TASK", "UPDATE_CALENDAR_EVENT", "DELETE_CALENDAR_EVENTS",
+        "CREATE_STUDY_PLAN", "CREATE_STUDY_WORK_PLAN",
+    }:
         return {
             "success": True,
             "intent": "CLARIFY",
@@ -176,9 +179,9 @@ def orchestrate_chat(payload: dict):
 def _draft_calendar_context(args: dict) -> dict:
     return {
         "success": True,
-        "mode": "context_only",
-        "events": [],
-        "message": "Calendar execution requires the connected calendar tool; using trusted request constraints for draft planning.",
+        "mode": "bounded_request_context",
+        "events": ((args.get("context") or {}).get("serverCalendarContext") or {}).get("events") or [],
+        "message": "Using the retrieved calendar subset for draft conflict checks; persistence requires user confirmation.",
     }
 
 

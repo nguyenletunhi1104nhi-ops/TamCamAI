@@ -1,3 +1,6 @@
+import { observeDatabaseRead } from "./operationalMetrics.js";
+import { isTaskActive } from "../../src/utils/taskState.js";
+import { compactPermittedMemory, selectProductivityContext, userTimeZone } from "../../src/utils/productivityContext.js";
 import { isExpiredMemory, normalizeMemoryText } from "./memoryPolicy.js";
 
 const MEMORY_LIMIT = 8;
@@ -9,38 +12,6 @@ function timestampMillis(value) {
   const date = value?.toDate?.() || new Date(value);
   const millis = date.getTime();
   return Number.isFinite(millis) ? millis : 0;
-}
-
-function compactTask(task = {}) {
-  return {
-    id: task.id || "",
-    title: task.title || "",
-    description: task.description || "",
-    deadline: task.deadline || "",
-    startDate: task.startDate || "",
-    startTime: task.startTime || "",
-    endTime: task.endTime || "",
-    priority: task.priority || task.necessity || "",
-    status: task.status || "",
-    completed: Boolean(task.completed),
-    category: task.category || task.type || task.taskType || "",
-  };
-}
-
-function compactCalendarEvent(event = {}) {
-  return {
-    id: event.id || "",
-    title: event.title || "",
-    description: event.description || "",
-    startDate: event.startDate || "",
-    endDate: event.endDate || "",
-    startTime: event.startTime || "",
-    endTime: event.endTime || "",
-    recurrence: event.recurrence || null,
-    timezone: event.timezone || "Asia/Ho_Chi_Minh",
-    category: event.category || "",
-    status: event.status || "",
-  };
 }
 
 function scoreMemory(memory, normalizedMessage) {
@@ -72,6 +43,12 @@ function rankMemories(memories, message, now) {
 
   return memories
     .filter((memory) => memory.status !== "inactive")
+    .filter((memory) => ["user_explicit", "user_confirmed"].includes(memory.source) && memory.allowAiContext !== false)
+    .filter((memory) => {
+      const text = normalizeMemoryText(`${memory.key} ${memory.summary}`);
+      return normalizedMessage.split(" ").some(word => word.length > 3 && text.includes(word)) ||
+        (/lich|ke hoach|sap xep|hoc/.test(normalizedMessage) && ["routine", "preference", "constraint", "goal"].includes(memory.type));
+    })
     .filter((memory) => !isExpiredMemory(memory, now))
     .map((memory) => ({
       id: memory.id,
@@ -90,20 +67,12 @@ function rankMemories(memories, message, now) {
       return second.updatedAtMillis - first.updatedAtMillis;
     })
     .slice(0, MEMORY_LIMIT)
-    .map((memory) => ({
-      id: memory.id,
-      type: memory.type,
-      key: memory.key,
-      summary: memory.summary,
-      value: memory.value,
-      source: memory.source,
-      confidence: memory.confidence,
-      relevanceScore: memory.relevanceScore,
-    }));
+    .map((memory) => ({ ...compactPermittedMemory(memory), id: memory.id,
+      confidence: memory.confidence, relevanceScore: memory.relevanceScore }));
 }
 
 async function queryOwnedCollection(db, collectionName, userId) {
-  const snapshot = await db.collection(collectionName).where("userId", "==", userId).get();
+  const snapshot = await observeDatabaseRead(() => db.collection(collectionName).where("userId", "==", userId).get());
 
   return snapshot.docs.map((document) => ({
     id: document.id,
@@ -124,39 +93,26 @@ function groupMemoriesByType(memories) {
 
 export function createContextBuilder({ db, memoryService, now = () => new Date() }) {
   return {
-    buildUserContext: async ({ userId, message = "", conversationId = "" }) => {
+    buildUserContext: async ({ userId, message = "", conversationId = "", timezone }) => {
       const current = now();
       const [memories, tasks, calendarEvents, profileSnapshot] = await Promise.all([
         memoryService.listMemories(userId, { now: current }),
         queryOwnedCollection(db, "tasks", userId),
         queryOwnedCollection(db, "calendarEvents", userId),
-        db.collection("users").doc(userId).get(),
+        observeDatabaseRead(() => db.collection("users").doc(userId).get()),
       ]);
 
       const rankedMemories = rankMemories(memories, message, current);
-      const activeTasks = tasks
-        .filter((task) => !task.completed && task.status !== "Completed")
-        .sort((first, second) =>
-          String(first.deadline || first.startDate || "9999-12-31").localeCompare(
-            String(second.deadline || second.startDate || "9999-12-31")
-          )
-        )
-        .slice(0, TASK_LIMIT)
-        .map(compactTask);
-      const upcomingCalendar = calendarEvents
-        .filter((event) => event.status !== "cancelled")
-        .sort((first, second) =>
-          String(first.startDate || "9999-12-31").localeCompare(String(second.startDate || "9999-12-31"))
-        )
-        .slice(0, CALENDAR_LIMIT)
-        .map(compactCalendarEvent);
       const profile = profileSnapshot.exists ? profileSnapshot.data() : {};
+      const zone = userTimeZone(timezone || profile.settings?.timezone || "Asia/Ho_Chi_Minh");
+      const selected = selectProductivityContext({ message, tasks, events: calendarEvents, now: current, timeZone: zone });
+      const allowedMemories = profile.settings?.allowAiMemory === false ? [] : rankedMemories;
 
       return {
         userId,
         conversationId,
         currentDateTime: current.toISOString(),
-        timezone: "Asia/Ho_Chi_Minh",
+        timezone: zone,
         contextPolicy: {
           sourcePriority: [
             "current_user_message",
@@ -173,23 +129,21 @@ export function createContextBuilder({ db, memoryService, now = () => new Date()
           },
         },
         userMemoryContext: {
-          memories: rankedMemories,
-          ...groupMemoriesByType(rankedMemories),
+          memories: allowedMemories,
+          ...groupMemoriesByType(allowedMemories),
         },
         taskContext: {
-          activeTasks,
-          count: activeTasks.length,
+          tasks: selected.tasks,
+          activeTasks: selected.tasks.filter(isTaskActive),
+          count: selected.taskSummary.active,
+          summary: selected.taskSummary,
         },
         calendarContext: {
-          events: upcomingCalendar,
-          count: upcomingCalendar.length,
+          events: selected.events,
+          count: selected.events.length,
         },
-        profileContext: {
-          displayName: profile.displayName || profile.name || "",
-          email: profile.email || "",
-          role: profile.role || "",
-          department: profile.department || "",
-        },
+        businessQuery: selected.businessQuery,
+        profileContext: {},
       };
     },
   };

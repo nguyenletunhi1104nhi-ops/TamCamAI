@@ -20,8 +20,8 @@ export function CalendarReviewModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4 py-6">
-      <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl border border-pink-100 bg-white shadow-2xl">
-        <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-pink-100 bg-white px-6 py-4">
+      <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-gray-200 bg-white shadow-2xl">
+        <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-gray-200 bg-white px-6 py-4">
           <div>
             <h2 className="text-lg font-semibold text-gray-900">
               Duyệt lịch trước khi tạo
@@ -34,7 +34,7 @@ export function CalendarReviewModal({
             type="button"
             onClick={onClose}
             disabled={isExecuting}
-            className="h-10 w-10 rounded-xl border border-pink-100 text-gray-500 hover:bg-pink-50 disabled:opacity-50"
+            className="h-10 w-10 rounded-xl border border-gray-200 text-gray-500 hover:bg-pink-50 disabled:opacity-50"
             title="Đóng"
           >
             x
@@ -47,7 +47,7 @@ export function CalendarReviewModal({
             <input
               value={review.draft?.title || ""}
               onChange={(event) => onUpdateField("title", event.target.value)}
-              className="mt-2 w-full rounded-2xl border border-pink-100 px-4 py-3 outline-none focus:border-pink-400"
+              className="mt-2 w-full rounded-2xl border border-gray-200 px-4 py-3 outline-none focus:border-pink-400"
               maxLength={90}
             />
           </label>
@@ -58,7 +58,7 @@ export function CalendarReviewModal({
               value={review.draft?.description || ""}
               onChange={(event) => onUpdateField("description", event.target.value)}
               rows={4}
-              className="mt-2 w-full resize-none rounded-2xl border border-pink-100 px-4 py-3 outline-none focus:border-pink-400"
+              className="mt-2 w-full resize-none rounded-2xl border border-gray-200 px-4 py-3 outline-none focus:border-pink-400"
             />
           </label>
 
@@ -72,7 +72,7 @@ export function CalendarReviewModal({
                   onUpdateField("startDate", event.target.value);
                   onUpdateField("endDate", event.target.value);
                 }}
-                className="mt-2 w-full rounded-2xl border border-pink-100 px-4 py-3 outline-none focus:border-pink-400"
+                className="mt-2 w-full rounded-2xl border border-gray-200 px-4 py-3 outline-none focus:border-pink-400"
               />
             </label>
 
@@ -82,7 +82,7 @@ export function CalendarReviewModal({
                 type="time"
                 value={review.draft?.startTime || ""}
                 onChange={(event) => onUpdateField("startTime", event.target.value)}
-                className="mt-2 w-full rounded-2xl border border-pink-100 px-4 py-3 outline-none focus:border-pink-400"
+                className="mt-2 w-full rounded-2xl border border-gray-200 px-4 py-3 outline-none focus:border-pink-400"
               />
             </label>
 
@@ -92,7 +92,7 @@ export function CalendarReviewModal({
                 type="time"
                 value={review.draft?.endTime || ""}
                 onChange={(event) => onUpdateField("endTime", event.target.value)}
-                className="mt-2 w-full rounded-2xl border border-pink-100 px-4 py-3 outline-none focus:border-pink-400"
+                className="mt-2 w-full rounded-2xl border border-gray-200 px-4 py-3 outline-none focus:border-pink-400"
               />
             </label>
           </div>
@@ -103,7 +103,7 @@ export function CalendarReviewModal({
               <input
                 value={review.draft?.category || "Calendar"}
                 onChange={(event) => onUpdateField("category", event.target.value)}
-                className="mt-2 w-full rounded-2xl border border-pink-100 px-4 py-3 outline-none focus:border-pink-400"
+                className="mt-2 w-full rounded-2xl border border-gray-200 px-4 py-3 outline-none focus:border-pink-400"
               />
             </label>
 
@@ -112,7 +112,7 @@ export function CalendarReviewModal({
               <select
                 value={review.draft?.priority || "Trung bình"}
                 onChange={(event) => onUpdateField("priority", event.target.value)}
-                className="mt-2 w-full rounded-2xl border border-pink-100 px-4 py-3 outline-none focus:border-pink-400"
+                className="mt-2 w-full rounded-2xl border border-gray-200 px-4 py-3 outline-none focus:border-pink-400"
               >
                 <option>Thấp</option>
                 <option>Trung bình</option>
@@ -158,12 +158,12 @@ export function CalendarReviewModal({
             )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-3 border-t border-pink-100 px-6 py-4">
+        <div className="flex flex-wrap items-center justify-end gap-3 border-t border-gray-200 px-6 py-4">
           <button
             type="button"
             onClick={onClose}
             disabled={isExecuting}
-            className="rounded-2xl border border-pink-100 px-5 py-3 font-semibold text-gray-600 hover:bg-pink-50 disabled:opacity-50"
+            className="rounded-2xl border border-gray-200 px-5 py-3 font-semibold text-gray-600 hover:bg-pink-50 disabled:opacity-50"
           >
             Hủy
           </button>

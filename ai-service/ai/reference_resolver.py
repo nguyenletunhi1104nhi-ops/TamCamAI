@@ -1,4 +1,5 @@
 from .text import normalize_text
+import re
 
 
 REFERENCE_TOKENS = ["no", "cai do", "lich tren", "buoi do", "nhu luc nay", "them cai nay"]
@@ -6,7 +7,7 @@ REFERENCE_TOKENS = ["no", "cai do", "lich tren", "buoi do", "nhu luc nay", "them
 
 def resolve_references(context: dict, request_analysis: dict) -> dict:
     normalized = context.get("normalizedMessage") or ""
-    has_reference = any(token in normalized for token in REFERENCE_TOKENS)
+    has_reference = any(re.search(r"\b" + re.escape(token) + r"\b", normalized) for token in REFERENCE_TOKENS)
     recent_entities = []
 
     for message in reversed(context.get("recentMessages") or []):

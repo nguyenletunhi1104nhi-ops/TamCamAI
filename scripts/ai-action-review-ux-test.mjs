@@ -67,7 +67,7 @@ function testResultMessagesDoNotFalseSuccess() {
   assert.match(
     getServerResultMessage({
       actionType: "createTask",
-      result: { status: "duplicate" },
+      result: { status: "duplicate", verified: true },
       taskTitle: "Báo cáo",
     }),
     /đã tồn tại/
@@ -75,7 +75,7 @@ function testResultMessagesDoNotFalseSuccess() {
   assert.match(
     getServerResultMessage({
       actionType: "createTask",
-      result: { status: "execution_succeeded_audit_failed" },
+      result: { status: "execution_succeeded_audit_failed", verified: true },
       taskTitle: "Báo cáo",
     }),
     /nhật ký/
@@ -116,11 +116,12 @@ function testModelDirectTaskBecomesSuggestedDraft() {
 
 function testUpdateDeleteUseReview() {
   const mutationBlock = getBlockBetween(
-    'data.intent === "UPDATE_TASK"',
+    'const mutationProposal =',
     "if (data.task) {"
   );
 
-  assert.match(mutationBlock, /openMutationActionReview/);
+  assert.match(mutationBlock, /updatedFields/);
+  assert.match(chatSource, /onOpenMutationProposal=.*openMutationActionReview/);
   assert.doesNotMatch(mutationBlock, /await updateAiTaskWithVerification/);
   assert.doesNotMatch(mutationBlock, /await deleteAiTaskWithVerification/);
 }

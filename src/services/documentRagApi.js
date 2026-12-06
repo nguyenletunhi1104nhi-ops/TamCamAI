@@ -2,6 +2,16 @@ import { API_TIMEOUTS, apiRequest } from "./apiClient";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://localhost:5000";
 
+export async function previewDocumentSource({ documentId, chunkId, sourceHash, authToken, signal }) {
+  const { data } = await apiRequest(`${API_BASE_URL}/api/documents/source`, {
+    method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
+    body: JSON.stringify({ documentId, chunkId, sourceHash }), signal,
+    timeoutMs: API_TIMEOUTS.STANDARD, source: "document-source-preview",
+  });
+  if (!data?.source?.excerpt || data.source.documentId !== documentId || data.source.chunkId !== chunkId) throw new Error("Invalid source preview");
+  return data.source;
+}
+
 export async function searchDocumentsForQuestion({
   query,
   documentIds = [],

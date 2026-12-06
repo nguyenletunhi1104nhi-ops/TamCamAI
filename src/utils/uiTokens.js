@@ -1,0 +1,1 @@
+export const UI_BREAKPOINTS = Object.freeze({ navigation: 1200, compact: 640, tablet: 768, wide: 1024, dashboardKpis: 600, dashboardColumns: 680, dashboardWide: 940, headerProfile: 580, headerSearch: 800 });

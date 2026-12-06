@@ -2,8 +2,8 @@ import {
   buildActionRequestHash,
   buildCalendarEventIdempotencyKey,
   buildTaskIdempotencyKey,
-  normalizeActionText,
   stableActionHash,
+  stableStringify,
   validateTaskForExecution,
 } from "../../src/services/aiActionRuntimeCore.js";
 import {
@@ -11,6 +11,9 @@ import {
   normalizeCalendarEventDraft,
   validateCalendarEvent,
 } from "../../src/utils/internalCalendarUtils.js";
+import { createHash } from "node:crypto";
+import { validateActionArguments, pickActionFields, TASK_ACTION_FIELDS, EVENT_ACTION_FIELDS } from "../../src/services/aiActionSchema.js";
+import { isTaskCompleted } from "../../src/utils/taskState.js";
 
 const ACTION_MAP = {
   createTask: "CREATE_TASK",
@@ -42,6 +45,7 @@ const ALLOWED_UPDATE_FIELDS = new Set([
   "completed",
   "checklist",
   "suggestedSteps",
+  "endDate", "timezone", "allDay", "durationMinutes",
 ]);
 
 const ALLOWED_CALENDAR_UPDATE_FIELDS = new Set([
@@ -116,7 +120,7 @@ function normalizeChecklist(value) {
 function sanitizeCreateTask(rawTask, userId, serverTimestamp) {
   const nowIso = new Date().toISOString();
   const task = {
-    ...rawTask,
+    ...pickActionFields(rawTask, TASK_ACTION_FIELDS),
     title: String(rawTask?.title || "").trim(),
     description: String(rawTask?.description || "").trim(),
     category: rawTask?.category || "General",
@@ -125,8 +129,8 @@ function sanitizeCreateTask(rawTask, userId, serverTimestamp) {
     difficulty: rawTask?.difficulty || "Trung bình",
     necessity: rawTask?.necessity || "Trung bình",
     priority: rawTask?.priority || "Trung bình",
-    startDate: rawTask?.startDate || rawTask?.deadline || "",
-    deadline: rawTask?.deadline || rawTask?.startDate || "",
+    startDate: rawTask?.startDate || "",
+    deadline: rawTask?.deadline || "",
     startTime: rawTask?.startTime || "",
     endTime: rawTask?.endTime || "",
     estimate: rawTask?.estimate || "",
@@ -139,11 +143,11 @@ function sanitizeCreateTask(rawTask, userId, serverTimestamp) {
     suggestedSteps: Array.isArray(rawTask?.suggestedSteps)
       ? rawTask.suggestedSteps
       : normalizeChecklist(rawTask?.checklist).map((item) => item.title),
-    source: rawTask?.source || "TamCam AI",
+    source: "TamCam AI",
     userId,
-    userEmail: rawTask?.userEmail || "",
-    createdAtLocal: rawTask?.createdAtLocal || nowIso,
-    updatedAtLocal: rawTask?.updatedAtLocal || nowIso,
+    userEmail: "",
+    createdAtLocal: nowIso,
+    updatedAtLocal: nowIso,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -159,8 +163,9 @@ function sanitizeCreateCalendarEvent(rawEvent, userId, serverTimestamp) {
   const nowIso = new Date().toISOString();
   const event = {
     ...normalizeCalendarEventDraft(rawEvent, userId),
-    createdAtLocal: rawEvent?.createdAtLocal || nowIso,
-    updatedAtLocal: rawEvent?.updatedAtLocal || nowIso,
+    source: "TamCam AI",
+    createdAtLocal: nowIso,
+    updatedAtLocal: nowIso,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -246,7 +251,7 @@ function verifyFields(savedTask, expectedFields) {
   return Object.entries(expectedFields || {}).every(([key, value]) => {
     if (key === "updatedAt") return true;
     if (value === undefined) return true;
-    return String(savedTask?.[key] ?? "") === String(value ?? "");
+    return stableStringify(savedTask?.[key] ?? "") === stableStringify(value ?? "");
   });
 }
 
@@ -277,10 +282,10 @@ async function writeAudit(deps, record) {
   try {
     await deps.writeAudit(record);
     return { ok: true };
-  } catch (error) {
+  } catch {
     return {
       ok: false,
-      error: error?.message || "audit-failed",
+      error: "audit-failed",
     };
   }
 }
@@ -396,12 +401,25 @@ export function createAiActionServerRuntime(deps) {
       return errorResult(403, "forbidden", "USER_MISMATCH");
     }
 
+    if (typeof body?.actionType !== "string") return errorResult(400, "unsupported_action", "UNSUPPORTED_ACTION");
     const actionType = normalizeServerActionType(body?.actionType);
     if (!actionType) {
       return errorResult(400, "unsupported_action", "UNSUPPORTED_ACTION");
     }
+    if (["actionId", "idempotencyKey"].some(key => body?.[key] != null && typeof body[key] !== "string")) return errorResult(400, "failed", "INVALID_ACTION_IDENTIFIER");
 
     const actionArguments = body?.arguments || {};
+    const schema = validateActionArguments(actionType, actionArguments);
+    if (!schema.ok) {
+      await writeAudit(deps, buildAuditRecord({ actionId: String(body?.actionId || "").slice(0, 512), userId, actionType,
+        status: "failed", idempotencyKey: String(body?.idempotencyKey || "").slice(0, 512), requestHash: "", errorType: "validation_failed", serverTimestamp: deps.serverTimestamp }));
+      return errorResult(400, "failed", actionType.includes("Calendar") && schema.errors.some(error => /DATE|TIME|DURATION|Ngày|ngày|Giờ|giờ|kết thúc|Sự kiện/.test(error)) ? "INVALID_DATETIME" : "VALIDATION_FAILED", { actionId: String(body?.actionId || ""), validationErrors: schema.errors, errors: schema.errors });
+    }
+    const linkedTaskId = actionArguments.event?.taskId || actionArguments.updatedFields?.taskId;
+    if (actionType.includes("Calendar") && linkedTaskId) {
+      const linkedTask = await deps.getTask(linkedTaskId);
+      if (!linkedTask || linkedTask.userId !== userId) return errorResult(403, "forbidden", "FORBIDDEN_LINKED_TASK");
+    }
     const actionId =
       String(body?.actionId || "").trim() ||
       `${actionType}:${stableActionHash(JSON.stringify(actionArguments))}`;
@@ -416,6 +434,7 @@ export function createAiActionServerRuntime(deps) {
       idempotencyKey,
     });
     const confirmation = body?.confirmation || {};
+    if (actionId.length > 512 || idempotencyKey.length > 512) return errorResult(400, "failed", "INVALID_ACTION_IDENTIFIER");
 
     if (
       confirmation.confirmed !== true ||
@@ -446,10 +465,14 @@ export function createAiActionServerRuntime(deps) {
       });
     }
 
-    const executionId = `${userId}_${stableActionHash(idempotencyKey)}`;
+    const legacyExecutionId = `${userId}_${stableActionHash(idempotencyKey)}`;
+    const executionId = `v2_${createHash("sha256").update(`${userId}:${idempotencyKey}`).digest("hex")}`;
+    const requestFingerprint = createHash("sha256").update(stableStringify({ actionType, arguments: actionArguments })).digest("hex");
     const claimed = await deps.claimExecution({
       executionId,
+      legacyExecutionId,
       record: {
+        requestFingerprint,
         actionId,
         userId,
         actionType,
@@ -464,8 +487,20 @@ export function createAiActionServerRuntime(deps) {
 
     if (!claimed.claimed) {
       const existing = claimed.record || {};
+      if (existing.userId !== userId || existing.actionType !== actionType ||
+          (existing.requestFingerprint ? existing.requestFingerprint !== requestFingerprint : existing.requestHash !== requestHash)) {
+        return errorResult(409, "idempotency_conflict", "IDEMPOTENCY_PAYLOAD_MISMATCH", { actionId, verified: false });
+      }
 
-      if (existing.status === "completed" || existing.status === "duplicate") {
+      if (["completed", "duplicate", "execution_succeeded_audit_failed"].includes(existing.status)) {
+        const calendar = actionType.includes("Calendar"), deleting = actionType.startsWith("delete");
+        const saved = calendar ? await deps.getCalendarEvent(existing.resourceId) : await deps.getTask(existing.resourceId);
+        const expected = actionType.startsWith("update") ? actionArguments.updatedFields : actionArguments[calendar ? "event" : "task"] || actionArguments;
+        const normalizedCreate = calendar ? normalizeCalendarEventDraft(expected, userId) : sanitizeCreateTask(expected, userId, deps.serverTimestamp);
+        if (!calendar) normalizedCreate.completed = isTaskCompleted(expected);
+        const checkedFields = actionType.startsWith("update") ? expected : pickActionFields(normalizedCreate, Object.keys(schema.payload || {}));
+        const verified = deleting ? !saved : saved?.userId === userId && verifyFields(saved, checkedFields);
+        if (!verified) return errorResult(409, "verification_failed", "REPLAY_RESULT_CHANGED", { actionId, verified: false });
         return {
           statusCode: 200,
           body: {
@@ -473,7 +508,8 @@ export function createAiActionServerRuntime(deps) {
             status: "duplicate",
             actionId,
             resourceId: existing.resourceId || "",
-            verified: Boolean(existing.verified),
+            verified: true,
+            ...(saved ? { [calendar ? "savedEvent" : "savedTask"]: { ...saved, id: existing.resourceId } } : {}),
             idempotencyKey,
             requestHash,
           },
@@ -484,7 +520,7 @@ export function createAiActionServerRuntime(deps) {
         statusCode: 409,
         body: {
           ok: false,
-          status: existing.status || "executing",
+          status: existing.status === "failed" && !["validation_failed", "forbidden", "calendar_conflict"].includes(existing.errorType) ? "unknown_execution_state" : existing.status || "executing",
           error: "ACTION_ALREADY_IN_PROGRESS",
           actionId,
           idempotencyKey,
@@ -569,7 +605,7 @@ export function createAiActionServerRuntime(deps) {
         idempotencyKey,
         requestHash,
       });
-    } catch (error) {
+    } catch {
       const audit = await writeAudit(
         deps,
         buildAuditRecord({
@@ -580,13 +616,13 @@ export function createAiActionServerRuntime(deps) {
           idempotencyKey,
           requestHash,
           errorType: "execution_failed",
-          error: error?.message || "action-execution-failed",
+          error: "action-execution-failed",
           serverTimestamp: deps.serverTimestamp,
         })
       );
       await finalizeExecution(deps, executionId, {
         status: "failed",
-        error: error?.message || "action-execution-failed",
+        error: "action-execution-failed",
         auditOk: audit.ok,
       });
 
@@ -596,7 +632,7 @@ export function createAiActionServerRuntime(deps) {
           ok: false,
           status: "failed",
           error: "EXECUTION_FAILED",
-          message: error?.message || "Action execution failed.",
+          message: "Action execution failed.",
           actionId,
           idempotencyKey,
           requestHash,
@@ -686,8 +722,7 @@ async function executeCreateTask({
   const verified =
     Boolean(savedTask) &&
     savedTask.userId === userId &&
-    normalizeActionText(savedTask.title) === normalizeActionText(task.title) &&
-    String(savedTask.deadline || "") === String(task.deadline || "");
+    verifyFields(savedTask, { ...pickActionFields(task, TASK_ACTION_FIELDS), completed: isTaskCompleted(task) });
   const status = verified ? "completed" : "verification_failed";
   const audit = await writeAudit(
     deps,
@@ -721,7 +756,7 @@ async function executeCreateTask({
       actionId,
       resourceId: created.id,
       verified,
-      savedTask: savedTask ? { id: created.id, ...savedTask } : null,
+      savedTask: savedTask?.userId === userId ? { ...savedTask, id: created.id } : null,
       idempotencyKey,
       requestHash,
       audit,
@@ -777,6 +812,10 @@ async function executeUpdateTask({
 
   const updatedFields = sanitizeUpdateFields(actionArguments.updatedFields || {});
   const validationErrors = validateUpdateFields(updatedFields);
+  const mergedSchedule = { ...beforeTask, ...updatedFields };
+  const scheduleChanged = ["startDate", "endDate", "deadline", "startTime", "endTime", "allDay"].some(key => Object.hasOwn(updatedFields, key));
+  if (scheduleChanged && mergedSchedule.startDate && mergedSchedule.deadline && mergedSchedule.deadline < mergedSchedule.startDate) validationErrors.push("Hạn hoàn thành phải từ ngày bắt đầu trở đi.");
+  if (scheduleChanged && !mergedSchedule.allDay && mergedSchedule.startTime && mergedSchedule.endTime && (!mergedSchedule.endDate || mergedSchedule.endDate === mergedSchedule.startDate) && mergedSchedule.endTime <= mergedSchedule.startTime) validationErrors.push("Giờ kết thúc phải sau giờ bắt đầu.");
   if (validationErrors.length > 0) {
     return failWithAudit({
       deps,
@@ -801,7 +840,7 @@ async function executeUpdateTask({
     aiActionId: actionId,
     aiRequestHash: requestHash,
     updatedAt: deps.serverTimestamp(),
-  });
+  }, userId);
 
   const savedTask = await deps.getTask(taskId);
   const verified =
@@ -841,7 +880,7 @@ async function executeUpdateTask({
       actionId,
       resourceId: taskId,
       verified,
-      savedTask: savedTask ? { id: taskId, ...savedTask } : null,
+      savedTask: savedTask?.userId === userId ? { ...savedTask, id: taskId } : null,
       idempotencyKey,
       requestHash,
       audit,
@@ -895,7 +934,7 @@ async function executeDeleteTask({
     });
   }
 
-  await deps.deleteTask(taskId);
+  await deps.deleteTask(taskId, userId);
   const afterTask = await deps.getTask(taskId);
   const verified = !afterTask;
   const status = verified ? "completed" : "verification_failed";
@@ -942,12 +981,7 @@ function verifyCalendarEvent(savedEvent, expectedEvent, userId) {
   return (
     Boolean(savedEvent) &&
     savedEvent.userId === userId &&
-    normalizeActionText(savedEvent.title) === normalizeActionText(expectedEvent.title) &&
-    String(savedEvent.startDate || "") === String(expectedEvent.startDate || "") &&
-    String(savedEvent.endDate || "") === String(expectedEvent.endDate || "") &&
-    String(savedEvent.startTime || "") === String(expectedEvent.startTime || "") &&
-    String(savedEvent.endTime || "") === String(expectedEvent.endTime || "") &&
-    String(savedEvent.status || "") === String(expectedEvent.status || "scheduled")
+    verifyFields(savedEvent, pickActionFields(expectedEvent, EVENT_ACTION_FIELDS))
   );
 }
 
@@ -1095,7 +1129,7 @@ async function executeCreateCalendarEvent({
       actionId,
       resourceId: created.id,
       verified,
-      savedEvent: savedEvent ? { id: created.id, ...savedEvent } : null,
+      savedEvent: savedEvent?.userId === userId ? { ...savedEvent, id: created.id } : null,
       idempotencyKey,
       requestHash,
       audit,
@@ -1206,7 +1240,7 @@ async function executeUpdateCalendarEvent({
     aiActionId: actionId,
     aiRequestHash: requestHash,
     updatedAt: deps.serverTimestamp(),
-  });
+  }, userId);
 
   const savedEvent = await deps.getCalendarEvent(eventId);
   const verified =
@@ -1246,7 +1280,7 @@ async function executeUpdateCalendarEvent({
       actionId,
       resourceId: eventId,
       verified,
-      savedEvent: savedEvent ? { id: eventId, ...savedEvent } : null,
+      savedEvent: savedEvent?.userId === userId ? { ...savedEvent, id: eventId } : null,
       idempotencyKey,
       requestHash,
       audit,
@@ -1300,7 +1334,7 @@ async function executeDeleteCalendarEvent({
     });
   }
 
-  await deps.deleteCalendarEvent(eventId);
+  await deps.deleteCalendarEvent(eventId, userId);
   const afterEvent = await deps.getCalendarEvent(eventId);
   const verified = !afterEvent;
   const status = verified ? "completed" : "verification_failed";

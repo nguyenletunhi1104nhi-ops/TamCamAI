@@ -10,6 +10,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from google.auth.exceptions import TransportError
 from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.id_token import verify_firebase_token
+from .request_limits import REQUEST_LIMITS
 
 
 bearer = HTTPBearer(auto_error=False)
@@ -53,5 +54,7 @@ def require_firebase_user(
             headers={"WWW-Authenticate": "Bearer"},
         ) from None
 
+    if request.url.path not in ("/skills", "/health") or request.query_params.get("probe"):
+        REQUEST_LIMITS.admit(uid)
     request.state.firebase_user = {**claims, "uid": uid}
     return request.state.firebase_user

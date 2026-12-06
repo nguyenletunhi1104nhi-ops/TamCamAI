@@ -123,9 +123,16 @@ async function executeServerAction({
       idempotencyKey: data.idempotencyKey || idempotencyKey,
     };
   } catch (error) {
+    let serverResult;
+    try { serverResult = JSON.parse(error.rawBody || "null"); } catch { /* No structured backend result. */ }
+    if (serverResult?.actionId === actionId && typeof serverResult.ok === "boolean" && typeof serverResult.status === "string") {
+      return { ...serverResult, ok: false, verified: serverResult.verified === true,
+        status: error.status >= 500 && !serverResult.verified && serverResult.status === "failed" ? "unknown_execution_state" : serverResult.status,
+        httpStatus: error.status, requestHash, idempotencyKey };
+    }
     const executionMayBeUnknown =
       error?.code === API_ERROR_CODES.REQUEST_TIMEOUT ||
-      error?.code === API_ERROR_CODES.NETWORK_ERROR;
+      error?.code === API_ERROR_CODES.NETWORK_ERROR || error?.code === API_ERROR_CODES.REQUEST_ABORTED || error?.status >= 500;
 
     return {
       ok: false,
@@ -156,9 +163,10 @@ export async function createAiTaskWithVerification({
   task,
   confirmed = false,
   signal,
+  operationId,
 }) {
   const actionType = "createTask";
-  const idempotencyKey = buildTaskIdempotencyKey(user?.uid || "", task, "CREATE_TASK");
+  const idempotencyKey = operationId ? `task-create:${operationId}` : buildTaskIdempotencyKey(user?.uid || "", task, "CREATE_TASK");
 
   return executeServerAction({
     user,
@@ -177,9 +185,10 @@ export async function updateAiTaskWithVerification({
   actionType: clientActionType = "UPDATE_TASK",
   confirmed = false,
   signal,
+  operationId,
 }) {
   const actionType = getServerActionType(clientActionType);
-  const idempotencyKey = `${actionType}:${stableActionHash(
+  const idempotencyKey = operationId ? `task-update:${operationId}` : `${actionType}:${stableActionHash(
     stableStringify({
       userId: user?.uid || "",
       taskId,
@@ -207,9 +216,10 @@ export async function deleteAiTaskWithVerification({
   taskId,
   confirmed = false,
   signal,
+  operationId,
 }) {
   const actionType = "deleteTask";
-  const idempotencyKey = `${actionType}:${stableActionHash(
+  const idempotencyKey = operationId ? `task-delete:${operationId}` : `${actionType}:${stableActionHash(
     stableStringify({
       userId: user?.uid || "",
       taskId,
@@ -285,9 +295,10 @@ export async function deleteAiCalendarEventWithVerification({
   eventId,
   confirmed = false,
   signal,
+  operationId,
 }) {
   const actionType = "deleteCalendarEvent";
-  const idempotencyKey = `${actionType}:${stableActionHash(
+  const idempotencyKey = operationId ? `calendar-delete:${operationId}` : `${actionType}:${stableActionHash(
     stableStringify({
       userId: user?.uid || "",
       eventId,

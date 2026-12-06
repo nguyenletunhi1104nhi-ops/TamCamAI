@@ -208,9 +208,11 @@ function shouldRetryError(error, attempt, maxAttempts) {
   return Boolean(error?.retryable);
 }
 
-function delay(ms) {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
+function delay(ms, signal) {
+  return new Promise((resolve, reject) => {
+    const abort = () => { clearTimeout(timer); signal?.removeEventListener("abort", abort); reject(createApiError({ code: API_ERROR_CODES.REQUEST_ABORTED, message: "Request was cancelled." })); };
+    const timer = setTimeout(() => { signal?.removeEventListener("abort", abort); resolve(); }, ms);
+    if (signal?.aborted) abort(); else signal?.addEventListener("abort", abort, { once: true });
   });
 }
 
@@ -290,6 +292,7 @@ export async function apiRequest(url, options = {}) {
   let attempt = 0;
 
   while (attempt < maxAttempts) {
+    if (signal?.aborted) throw createApiError({ code: API_ERROR_CODES.REQUEST_ABORTED, message: "Request was cancelled.", source, requestId });
     attempt += 1;
     const timeoutSignal = mergeSignals({ signal, timeoutMs });
 
@@ -336,7 +339,7 @@ export async function apiRequest(url, options = {}) {
       });
 
       if (shouldRetryError(normalized, attempt, maxAttempts)) {
-        await delay(baseDelayMs * 2 ** (attempt - 1));
+        await delay(baseDelayMs * 2 ** (attempt - 1), signal);
         continue;
       }
 

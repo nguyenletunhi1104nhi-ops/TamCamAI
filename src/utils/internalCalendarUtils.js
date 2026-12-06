@@ -1,3 +1,5 @@
+import { zonedInstant } from "./dateTime.js";
+import { isTaskCancelled } from "./taskState.js";
 export const DEFAULT_CALENDAR_TIMEZONE = "Asia/Ho_Chi_Minh";
 export const DEFAULT_FREE_TIME_START = 8 * 60;
 export const DEFAULT_FREE_TIME_END = 22 * 60;
@@ -89,10 +91,11 @@ export function validateCalendarEvent(event) {
   if (!title) errors.push("CALENDAR_TITLE_REQUIRED");
   if (!isValidIsoDate(startDate)) errors.push("INVALID_START_DATE");
   if (!isValidIsoDate(endDate)) errors.push("INVALID_END_DATE");
-  if (!isValidTime(startTime)) errors.push("INVALID_START_TIME");
-  if (!isValidTime(endTime)) errors.push("INVALID_END_TIME");
+  if (!event?.allDay && !isValidTime(startTime)) errors.push("INVALID_START_TIME");
+  if (!event?.allDay && !isValidTime(endTime)) errors.push("INVALID_END_TIME");
+  if (isValidIsoDate(startDate) && isValidIsoDate(endDate) && endDate < startDate) errors.push("INVALID_DURATION");
 
-  if (errors.length === 0 && startDate === endDate) {
+  if (errors.length === 0 && !event?.allDay && startDate === endDate) {
     const start = toMinutes(startTime);
     const end = toMinutes(endTime);
 
@@ -134,17 +137,20 @@ export function normalizeCalendarEventDraft(rawEvent = {}, userId = "") {
 }
 
 export function calendarEventsOverlap(firstEvent, secondEvent) {
-  const firstDate = firstEvent?.startDate || firstEvent?.date || "";
-  const secondDate = secondEvent?.startDate || secondEvent?.date || "";
-
-  if (!firstDate || !secondDate || firstDate !== secondDate) return false;
-
-  const first = getCalendarEventRange(firstEvent);
-  const second = getCalendarEventRange(secondEvent);
-
-  if (!first || !second) return false;
-
-  return first.start < second.end && second.start < first.end;
+  if (isTaskCancelled(firstEvent) || isTaskCancelled(secondEvent)) return false;
+  const range = event => {
+    const startDate = event?.startDate || event?.date;
+    let endDate = event?.endDate || startDate;
+    if (!isValidIsoDate(startDate) || !isValidIsoDate(endDate)) return null;
+    if (event.allDay) endDate = new Date(Date.parse(`${endDate}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
+    try {
+      const start = zonedInstant(startDate, event.allDay ? "00:00" : event.startTime, event.timezone || DEFAULT_CALENDAR_TIMEZONE);
+      const end = zonedInstant(endDate, event.allDay ? "00:00" : event.endTime, event.timezone || DEFAULT_CALENDAR_TIMEZONE);
+      return start && end ? { start: start.getTime(), end: end.getTime() } : null;
+    } catch { return null; }
+  };
+  const first = range(firstEvent), second = range(secondEvent);
+  return Boolean(first && second && first.start < second.end && second.start < first.end);
 }
 
 export function checkCalendarConflict(candidateEvent, existingEvents = [], options = {}) {

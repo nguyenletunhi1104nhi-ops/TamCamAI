@@ -28,13 +28,14 @@ export async function extractMemoryFromMessage({ message, signal }, authToken = 
   return data;
 }
 
-export async function buildServerContext({ message, conversationId, signal }, authToken = "") {
+export async function buildServerContext({ message, conversationId, timezone = Intl.DateTimeFormat().resolvedOptions().timeZone, signal }, authToken = "") {
   const { data } = await apiRequest(`${API_BASE_URL}/api/context/build`, {
     method: "POST",
     headers: authHeaders(authToken),
     body: JSON.stringify({
       message,
       conversationId,
+      timezone,
     }),
     signal,
     timeoutMs: API_TIMEOUTS.STANDARD,

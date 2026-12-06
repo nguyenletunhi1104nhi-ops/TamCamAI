@@ -7,12 +7,13 @@ export function normalizeChatResponse(data = {}) {
       : [];
 
   return {
+    ...data,
     success: data.success !== false,
     conversationId: data.conversationId || "",
     intent: data.intent || "GENERAL_CONVERSATION",
     answer,
     reply: answer,
-    confidenceLevel: data.confidenceLevel || data.confidence || "MEDIUM",
+    confidenceLevel: data.confidenceLevel || data.confidence || "",
     requiresClarification: Boolean(data.requiresClarification),
     clarificationQuestion: data.clarificationQuestion || "",
     requiresConfirmation: Boolean(data.requiresConfirmation),
@@ -47,7 +48,7 @@ export function normalizeChatResponse(data = {}) {
       ? data.memoryCandidates
       : [],
     metadata: data.metadata && typeof data.metadata === "object"
-      ? data.metadata
+      ? { ...data.metadata }
       : {},
   };
 }

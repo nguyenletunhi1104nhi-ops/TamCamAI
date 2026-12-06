@@ -1,6 +1,7 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 import re
 
+from .calendar_context import calendar_busy_blocks, context_zone
 from .action_validator import validate_calendar_plan
 from .text import normalize_text
 from .time_parser import add_minutes, iso_at, next_week_start, parse_clock
@@ -16,13 +17,13 @@ DOMAIN_KEYWORDS = {
 
 def build_study_work_plan(context: dict) -> dict:
     normalized = context.get("normalizedMessage") or normalize_text(context.get("message"))
-    week_start = next_week_start()
+    week_start = next_week_start(datetime.now(context_zone(context)))
     domain = _detect_domain(normalized, context)
     planning_mode = _detect_planning_mode(normalized, context)
     goal = _detect_goal(normalized, domain)
     default_start_time = parse_clock(normalized) or _default_start_time(domain, context)
     base_tasks = _normalize_tasks(context, normalized, domain, goal, default_start_time)
-    hard_busy_blocks = _extract_busy_blocks(normalized, week_start, context)
+    hard_busy_blocks = _extract_busy_blocks(normalized, week_start, context) + calendar_busy_blocks(context)
     available_minutes = _estimate_available_minutes(normalized, week_start, hard_busy_blocks)
 
     schedule = []
@@ -32,7 +33,7 @@ def build_study_work_plan(context: dict) -> dict:
     for index, task in enumerate(base_tasks):
         day = (week_start + timedelta(days=cursor_day)).date()
         start_time = task.get("startTime") or default_start_time
-        start = iso_at(day, start_time)
+        start = iso_at(day, start_time, context_zone(context))
         end = add_minutes(start, task["durationMinutes"])
         repeat = task.get("repeat") or "none"
         recurrence = None
@@ -46,7 +47,7 @@ def build_study_work_plan(context: dict) -> dict:
             "description": task["description"],
             "start": start,
             "end": end,
-            "timezone": "Asia/Ho_Chi_Minh",
+            "timezone": str(context_zone(context)),
             "recurrence": recurrence,
             "reminders": [{"method": "popup", "minutes": 30}],
             "status": "draft",
@@ -104,7 +105,7 @@ def build_study_work_plan(context: dict) -> dict:
         "planningMode": planning_mode,
         "goal": goal,
         "weekStart": str(week_start.date()),
-        "timezone": "Asia/Ho_Chi_Minh",
+        "timezone": str(context_zone(context)),
         "events": events,
         "suggestedTasks": suggested_tasks,
         "schedule": schedule,

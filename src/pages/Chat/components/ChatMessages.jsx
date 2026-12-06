@@ -1,11 +1,35 @@
 import {
-  Bot,
   CalendarDays,
   Plus,
   ThumbsDown,
   ThumbsUp,
-  User,
+  LoaderCircle,
 } from "lucide-react";
+import { sourceLabel, developerTrace, visibleAssistantContent } from "../../../utils/responseProvenance.js";
+import { isChatRequestBusy, REQUEST_STAGE_LABELS } from "../../../utils/chatRequestLifecycle.js";
+import { SourceReferences } from "./SourceReferences.jsx";
+import { ActionProposalCard } from "./ActionProposalCard.jsx";
+import { proposalsForMessage } from "../../../services/aiActionSchema.js";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ChatMarkdown } from "./ChatMarkdown.jsx";
+import { copyPlainText } from "../../../utils/clipboard.js";
+
+const EMPTY_SOURCES = Object.freeze([]);
+
+function CopyAnswer({ content }) {
+  const [status, setStatus] = useState("");
+  return <><button type="button" className="min-h-9 rounded-lg px-2 text-gray-500 hover:bg-gray-50" aria-label="Sao chép câu trả lời" onClick={async () => {
+    try { await copyPlainText(content); setStatus("Đã sao chép"); } catch { setStatus("Chưa sao chép được. Hãy cho phép truy cập clipboard."); }
+  }}>Sao chép</button><span role="status" className="text-xs text-gray-500">{status}</span></>;
+}
+function PreviousVersions({ versions }) {
+  const [open, setOpen] = useState(false), [selected, setSelected] = useState(versions.length - 1);
+  const version = versions[Math.min(selected, versions.length - 1)];
+  return <details className="mt-2 text-sm text-gray-500" onToggle={event => setOpen(event.currentTarget.open)}><summary className="min-h-9 cursor-pointer py-1">Phiên bản trước ({versions.length})</summary>
+    {open && <><select className="ui-input mb-2 max-w-full" aria-label="Chọn phiên bản câu trả lời" value={Math.min(selected, versions.length - 1)} onChange={event => setSelected(Number(event.target.value))}>{versions.map((_, index) => <option key={index} value={index}>Phiên bản {index + 1}</option>)}</select>
+      <SourceReferences sources={version.metadata?.sources || []}>{onCitation => <ChatMarkdown content={version.content} sources={version.metadata?.sources || []} onCitation={onCitation} />}</SourceReferences></>}
+  </details>;
+}
 
 export function ChatMessages({
   messages,
@@ -13,68 +37,91 @@ export function ChatMessages({
   feedbackByMessageId,
   renderFormattedMessage,
   renderCalendarPlanPreview,
-  getAssistantTraceLabel,
+  developerMode = false,
   onAssistantFeedback,
   onOpenCalendarReview,
   getTaskDraftHealth,
   openTaskDraftReview,
   openTaskDraftReviewQueue,
+  requestState,
+  onRetryRequest,
+  onOpenMutationProposal,
+  persistenceError = "",
+  onRetrySave,
+  actionTargets = { tasks: [], calendarEvents: [] }, onConfirmProposal, onEditProposal, onRejectProposal,
+  executingProposalIds = [],
+  conversationId = "",
+  onRegenerate, onEditQuestion,
+  revisableUserId, revisableReplyId,
 }) {
+  const busy = isChatRequestBusy(requestState);
+  const feedRef = useRef(null), contentRef = useRef(null), sticky = useRef(true), previousConversation = useRef(conversationId), prepend = useRef(null);
+  const previousLength = useRef(messages.length);
+  const [showLatest, setShowLatest] = useState(false), [visibleCount, setVisibleCount] = useState(40);
+  const jump = () => { const feed = feedRef.current; if (feed && typeof feed.scrollHeight === "number") feed.scrollTop = feed.scrollHeight; sticky.current = true; setShowLatest(false); };
+  useLayoutEffect(() => {
+    const feed = feedRef.current;
+    if (!feed || typeof feed.scrollHeight !== "number") return;
+    if (previousConversation.current !== conversationId) {
+      previousConversation.current = conversationId; previousLength.current = messages.length; sticky.current = true; setVisibleCount(40); setShowLatest(false);
+    }
+    const added = messages.length - previousLength.current;
+    if (added > 0 && !sticky.current) setVisibleCount(value => value + added);
+    previousLength.current = messages.length;
+    if (prepend.current) { feed.scrollTop = prepend.current.top + feed.scrollHeight - prepend.current.height; prepend.current = null; sticky.current = false; return; }
+    if (sticky.current) feed.scrollTop = feed.scrollHeight; else setShowLatest(true);
+  }, [messages, requestState?.status, requestState?.stage, conversationId, visibleCount]);
+  useEffect(() => {
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => { if (sticky.current && feedRef.current) feedRef.current.scrollTop = feedRef.current.scrollHeight; });
+    if (feedRef.current) observer.observe(feedRef.current);
+    if (contentRef.current) observer.observe(contentRef.current);
+    return () => observer.disconnect();
+  }, []);
+  const shown = messages.filter(item => !(busy && item.id === requestState.replyId));
   return (
-    <div className="flex-1 overflow-y-auto p-7 space-y-5 bg-[#FFF9FB]">
-      {messages.map((item) => (
+    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div ref={feedRef} onScroll={event => { const feed = event.currentTarget; sticky.current = feed.scrollHeight - feed.clientHeight - feed.scrollTop < 72; setShowLatest(!sticky.current); }} role="log" aria-label="Nội dung trò chuyện" aria-busy={busy} className="chat-feed bg-white">
+    <div ref={contentRef} className="space-y-5">
+      {shown.length > visibleCount && <button type="button" className="mx-auto block min-h-11 rounded-lg border border-gray-200 px-3 text-sm" onClick={() => { const feed = feedRef.current; prepend.current = { top: feed.scrollTop, height: feed.scrollHeight }; sticky.current = false; setVisibleCount(value => value + 40); }}>Xem tin nhắn cũ hơn</button>}
+      {shown.slice(-visibleCount).map((item) => (
         <div
           key={item.id}
-          className={`flex gap-3 ${item.role === "user" ? "justify-end" : "justify-start"}`}
+          data-message-id={item.id}
+          className={`mx-auto flex w-full max-w-3xl ${item.role === "user" ? "justify-end" : "justify-start"}`}
         >
-          {item.role === "assistant" && (
-            <div className="w-9 h-9 rounded-xl bg-pink-500 text-white flex items-center justify-center flex-shrink-0">
-              <Bot size={18} />
-            </div>
-          )}
-
-          <div className="min-w-0 max-w-[min(76%,760px)]">
+          <div className={`min-w-0 ${item.role === "user" ? "max-w-[88%] sm:max-w-[80%]" : "w-full"}`}>
+            {item.role === "assistant" && <p className="mb-2 text-xs font-medium text-gray-400">TamCam AI</p>}
             <div
               className={`
-                px-5
-                py-4
-                rounded-2xl
                 whitespace-pre-line
                 break-words
                 leading-7
                 ${
                   item.role === "user"
-                    ? "bg-pink-500 text-white rounded-br-md"
-                    : "bg-white border border-pink-100 text-gray-700 rounded-bl-md"
+                    ? "rounded-xl bg-pink-500 px-4 py-3 text-white"
+                    : "text-gray-700"
                 }
               `}
             >
-              {renderFormattedMessage(item.content, item.role)}
+              {item.role === "assistant" ? <SourceReferences sources={item.metadata?.provenanceVersion === 1 ? item.metadata.sources || EMPTY_SOURCES : EMPTY_SOURCES}>
+                {onCitation => <ChatMarkdown content={visibleAssistantContent(item.content)} sources={item.metadata?.provenanceVersion === 1 ? item.metadata.sources || EMPTY_SOURCES : EMPTY_SOURCES} onCitation={onCitation} />}
+              </SourceReferences> : renderFormattedMessage(item.content, item.role)}
             </div>
 
             {item.role === "assistant" && (
               <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-gray-400">
-                {getAssistantTraceLabel(item) && (
-                  <span
-                    className="max-w-full truncate rounded-full border border-pink-100 bg-white px-2 py-1"
-                    title={getAssistantTraceLabel(item)}
-                  >
-                    {getAssistantTraceLabel(item)}
-                  </span>
-                )}
-                {Array.isArray(item.sources) && item.sources.length > 0 && (
-                  <span className="rounded-full border border-pink-100 bg-white px-2 py-1">
-                    {item.sources.length} nguồn
-                  </span>
-                )}
-                <span>Phản hồi</span>
+                <span className="max-w-full text-gray-500" data-response-source={item.metadata?.processingMode || "unknown"}>{sourceLabel(item)}</span>
+                <CopyAnswer content={visibleAssistantContent(item.content)} />
+                {onRegenerate && item.id === revisableReplyId && <button type="button" disabled={busy} onClick={() => onRegenerate(item)} className="min-h-9 rounded-lg px-2 hover:bg-gray-50 disabled:opacity-40">Tạo lại</button>}
                 <button
                   type="button"
+                  aria-pressed={feedbackByMessageId[item.id] === "up"}
                   onClick={() => onAssistantFeedback(item, "up")}
-                  className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition ${
+                  className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition ${
                     feedbackByMessageId[item.id] === "up"
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-600"
-                      : "border-pink-100 bg-white text-gray-400 hover:text-emerald-600"
+                      ? "bg-gray-100 text-gray-700"
+                      : "text-gray-400 hover:bg-gray-50 hover:text-gray-600"
                   }`}
                   title="Câu trả lời hữu ích"
                 >
@@ -82,11 +129,12 @@ export function ChatMessages({
                 </button>
                 <button
                   type="button"
+                  aria-pressed={feedbackByMessageId[item.id] === "down"}
                   onClick={() => onAssistantFeedback(item, "down")}
-                  className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition ${
+                  className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition ${
                     feedbackByMessageId[item.id] === "down"
-                      ? "border-rose-200 bg-rose-50 text-rose-600"
-                      : "border-pink-100 bg-white text-gray-400 hover:text-rose-600"
+                      ? "bg-gray-100 text-gray-700"
+                      : "text-gray-400 hover:bg-gray-50 hover:text-gray-600"
                   }`}
                   title="Câu trả lời chưa đúng ý"
                 >
@@ -94,17 +142,32 @@ export function ChatMessages({
                 </button>
               </div>
             )}
+            {item.role === "user" && onEditQuestion && item.id === revisableUserId && <button type="button" disabled={busy} onClick={() => onEditQuestion(item)} className="mt-1 min-h-9 rounded-lg px-2 text-xs text-gray-500 hover:bg-gray-50 disabled:opacity-40">Chỉnh sửa câu hỏi</button>}
+            {item.previousVersions?.length > 0 && <PreviousVersions versions={item.previousVersions} />}
+            {item.previousQuestions?.length > 0 && <details className="mt-1 text-xs text-gray-500"><summary>Câu hỏi trước khi chỉnh sửa</summary>{item.previousQuestions.map((entry, index) => <p className="mt-2 whitespace-pre-wrap" key={index}>{entry.content}</p>)}</details>}
+            {item.role === "assistant" && developerMode && <details className="mt-2 text-xs text-gray-500"><summary>Thông tin xử lý (Developer Mode)</summary><pre className="overflow-x-auto whitespace-pre-wrap">{JSON.stringify(developerTrace(item), null, 2)}</pre></details>}
+            {item.role === "assistant" && onConfirmProposal && proposalsForMessage(item).map(proposal => <ActionProposalCard key={proposal.actionId} proposal={proposal}
+              inFlight={executingProposalIds.includes(proposal.actionId)}
+              target={(proposal.actionType.includes("Calendar") ? actionTargets.calendarEvents : actionTargets.tasks).find(target => target.id === proposal.targetId)}
+              onConfirm={() => onConfirmProposal(item, proposal)} onEdit={() => onEditProposal(item, proposal)} onReject={() => onRejectProposal(item, proposal)} />)}
+            {item.role === "assistant" && !onConfirmProposal && item.mutationProposal && item.requestStatus !== "error" && <button type="button" onClick={() => onOpenMutationProposal?.(item)} className="mt-3 rounded-lg border border-gray-200 px-3 py-2 text-sm font-semibold text-pink-600">Xem đề xuất và xác nhận</button>}
+            {item.id === requestState?.replyId && ["error", "cancelled"].includes(requestState.status) && <div className="mt-3 text-sm">
+              {requestState.retryable ? <button type="button" onClick={onRetryRequest} className="rounded-lg border border-gray-200 px-3 py-2 font-semibold text-pink-600">Thử lại</button>
+                : requestState.sideEffectStarted ? <p className="text-gray-500">Hãy kiểm tra dữ liệu trước khi gửi lại thao tác.</p>
+                  : requestState.attempt >= 3 ? <p className="text-gray-500">Đã thử lại hai lần. Bạn hãy kiểm tra kết nối trước khi gửi yêu cầu mới.</p> : null}
+            </div>}
 
-            {item.role === "assistant" && renderCalendarPlanPreview(item)}
+            {item.role === "assistant" && !onConfirmProposal && renderCalendarPlanPreview(item)}
 
             {item.role === "assistant" &&
+              !onConfirmProposal &&
               Array.isArray(item.calendarDrafts) &&
               item.calendarDrafts.length > 0 && (
                 <div className="mt-3 space-y-2">
                   {item.calendarDrafts.map((eventDraft, index) => (
                     <div
                       key={`${eventDraft.title || "calendar"}-${index}`}
-                      className="rounded-2xl border border-pink-100 bg-white px-4 py-3 shadow-sm"
+                      className="rounded-2xl border border-gray-200 bg-white px-4 py-3 shadow-sm"
                     >
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div className="min-w-0 flex-1">
@@ -148,13 +211,14 @@ export function ChatMessages({
               )}
 
             {item.role === "assistant" &&
+              !onConfirmProposal &&
               Array.isArray(item.suggestedTasks) &&
               item.suggestedTasks.length > 0 && (
                 <div className="mt-3 space-y-2">
                   {item.suggestedTasks.length > 1 && (
-                    <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-pink-100 bg-pink-50 px-4 py-3">
+                    <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-gray-200 bg-pink-50 px-4 py-3">
                       <span className="text-sm font-medium text-gray-700">
-                        {item.suggestedTasks.length} task gợi ý từ TamCam AI
+                        {item.suggestedTasks.length} công việc gợi ý từ TamCam AI
                       </span>
                       <button
                         type="button"
@@ -173,15 +237,15 @@ export function ChatMessages({
                     return (
                       <div
                         key={`${taskDraft.title || "task"}-${index}`}
-                        className="rounded-2xl border border-pink-100 bg-white px-4 py-3 shadow-sm"
+                        className="rounded-2xl border border-gray-200 bg-white px-4 py-3 shadow-sm"
                       >
                         <div className="flex flex-wrap items-start justify-between gap-3">
                           <div className="min-w-0 flex-1">
                             <p
                               className="task-title font-semibold text-gray-900"
-                              title={taskDraft.title || "Task gợi ý"}
+                              title={taskDraft.title || "Công việc gợi ý"}
                             >
-                              {taskDraft.title || "Task gợi ý"}
+                              {taskDraft.title || "Công việc gợi ý"}
                             </p>
                             <p className="text-sm text-gray-500 mt-1">
                               {(taskDraft.deadline || taskDraft.startDate || "Chưa có ngày")}{" "}
@@ -237,15 +301,15 @@ export function ChatMessages({
               )}
           </div>
 
-          {item.role === "user" && (
-            <div className="w-9 h-9 rounded-xl bg-gray-100 text-gray-600 flex items-center justify-center flex-shrink-0">
-              <User size={18} />
-            </div>
-          )}
         </div>
       ))}
 
+      {busy && <div role="status" aria-live="polite" className="mx-auto flex max-w-3xl items-center gap-2 text-sm text-gray-500"><LoaderCircle size={17} className="animate-spin motion-reduce:animate-none" aria-hidden="true" /><span>{REQUEST_STAGE_LABELS[requestState.stage] || REQUEST_STAGE_LABELS.processing}</span></div>}
+      {persistenceError && <div role="alert" className="mx-auto max-w-3xl rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800"><p>{persistenceError}</p><button type="button" onClick={onRetrySave} className="mt-2 font-semibold underline">Thử lưu lại</button></div>}
       <div ref={messagesEndRef} />
+    </div>
+    </div>
+    {showLatest && <button type="button" className="chat-jump" onClick={jump}>Về tin nhắn mới nhất ↓</button>}
     </div>
   );
 }

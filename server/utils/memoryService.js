@@ -1,3 +1,4 @@
+import { observeDatabaseRead } from "./operationalMetrics.js";
 import {
   buildMemoryId,
   isExpiredMemory,
@@ -39,7 +40,7 @@ export function createMemoryService({ db, FieldValue, now = () => new Date() }) 
   }
 
   async function listMemories(userId, options = {}) {
-    const snapshot = await collectionRef(userId).get();
+    const snapshot = await observeDatabaseRead(() => collectionRef(userId).get());
     const current = options.now || now();
 
     return snapshot.docs

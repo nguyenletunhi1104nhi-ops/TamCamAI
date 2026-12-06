@@ -204,7 +204,20 @@ async function run() {
   assert.equal(context.userMemoryContext.memories[0].key, "work_schedule");
   assert.equal(context.taskContext.activeTasks.length, 1);
   assert.equal(context.calendarContext.events.length, 1);
-  assert.equal(context.profileContext.email, "ban@example.com");
+  assert.deepEqual(context.profileContext, {});
+  assert.ok(!JSON.stringify(context).includes("ban@example.com"));
+
+  for (let index = 0; index < 50; index++) await db.collection("tasks").doc(`done-${index}`).set({ userId: "user-a", title: "Legacy", status: "Hoàn thành" });
+  await db.collection("tasks").doc("other-owner").set({ userId: "user-b", title: "OTHER_OWNER_PRIVATE", status: "Hoàn thành" });
+  await db.collection("tasks").doc("cancelled").set({ userId: "user-a", status: "Đã hủy", completed: true });
+  const totals = await contextBuilder.buildUserContext({ userId: "user-a", message: "Tôi đã hoàn thành bao nhiêu công việc?" });
+  assert.equal(totals.businessQuery.count, 50);
+  assert.equal(totals.taskContext.summary.cancelled, 1);
+  assert.ok(totals.taskContext.tasks.length <= 12);
+  assert.ok(!JSON.stringify(totals).includes("OTHER_OWNER_PRIVATE"));
+  await db.collection("users").doc("user-a").set({ settings: { allowAiMemory: false } }, { merge: true });
+  const optedOut = await contextBuilder.buildUserContext({ userId: "user-a", message: "sắp xếp lịch học sau giờ làm" });
+  assert.deepEqual(optedOut.userMemoryContext.memories, []);
 
   const deleted = await service.forgetMemory("user-a", {
     keyHint: "work_schedule",

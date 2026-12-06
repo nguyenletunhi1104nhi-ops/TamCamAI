@@ -46,28 +46,9 @@ export function getApiErrorKind(error) {
 }
 
 export function createFriendlyChatErrorMessage(error) {
-  const errorKind = getApiErrorKind(error);
-
-  if (errorKind === "permission-denied") {
-    return [
-      "TamCam chua dung duoc AI cloud vi provider dang tu choi quyen truy cap.",
-      "Ban kiem tra lai API key/project tren server roi thu lai sau nhe.",
-    ].join("\n");
-  }
-
-  if (errorKind === "quota-or-rate-limit") {
-    return [
-      "AI cloud dang het quota hoac bi gioi han toc do.",
-      "Toi co the ho tro co ban bang du lieu local, nhung phan tich sau co the bi han che.",
-    ].join("\n");
-  }
-
-  if (errorKind === "network") {
-    return [
-      "TamCam chua ket noi duoc voi dich vu AI.",
-      "Ban thu lai sau it phut hoac kiem tra server Node/FastAPI dang chay chua.",
-    ].join("\n");
-  }
-
-  return "TamCam dang gap su co khi xu ly cau hoi nay. Ban thu lai sau it phut nhe.";
+  const kind = getApiErrorKind(error);
+  if (kind === "permission-denied") return "Dịch vụ AI chưa sẵn sàng phục vụ yêu cầu này. Bạn hãy thử lại sau hoặc liên hệ hỗ trợ.";
+  if (kind === "quota-or-rate-limit") return "Dịch vụ AI đang tạm giới hạn số yêu cầu. Mình chỉ có thể hỗ trợ cơ bản bằng dữ liệu hiện có; bạn hãy thử lại sau.";
+  if (kind === "network") return "Chưa kết nối được dịch vụ AI. Chưa có kết quả phân tích được xác nhận; bạn hãy kiểm tra kết nối và thử lại.";
+  return "Chưa xử lý được yêu cầu này. Bạn hãy thử lại sau; hiện chưa có kết quả được xác nhận.";
 }

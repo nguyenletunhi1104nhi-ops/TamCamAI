@@ -1,3 +1,4 @@
+import { taskLifecycleFields } from "../../src/utils/taskState.js";
 import { getAdminFieldValue, getAdminFirestore } from "./serverFirebase.js";
 
 export function createFirestoreActionDeps() {
@@ -6,13 +7,21 @@ export function createFirestoreActionDeps() {
 
   return {
     serverTimestamp: () => FieldValue.serverTimestamp(),
-    claimExecution: async ({ executionId, record }) => {
+    claimExecution: async ({ executionId, legacyExecutionId, record }) => {
       const ref = db.collection("aiActionExecutions").doc(executionId);
 
       return db.runTransaction(async (transaction) => {
         const snapshot = await transaction.get(ref);
+        const legacy = !snapshot.exists && legacyExecutionId ? await transaction.get(db.collection("aiActionExecutions").doc(legacyExecutionId)) : null;
+        if (legacy?.exists) return { claimed: false, record: legacy.data() };
 
         if (snapshot.exists) {
+          const existing = snapshot.data();
+          if (existing.userId === record.userId && existing.actionType === record.actionType &&
+              ["failed", "calendar_conflict"].includes(existing.status) && ["validation_failed", "forbidden", "calendar_conflict"].includes(existing.errorType)) {
+            transaction.set(ref, record);
+            return { claimed: true, record };
+          }
           return {
             claimed: false,
             record: {
@@ -50,8 +59,8 @@ export function createFirestoreActionDeps() {
       const document = snapshot.docs[0];
 
       return {
-        id: document.id,
         ...document.data(),
+        id: document.id,
       };
     },
     findCalendarEventByIdempotencyKey: async (userId, idempotencyKey) => {
@@ -69,12 +78,13 @@ export function createFirestoreActionDeps() {
       const document = snapshot.docs[0];
 
       return {
-        id: document.id,
         ...document.data(),
+        id: document.id,
       };
     },
     addTask: async (payload) => {
-      const ref = await db.collection("tasks").add(payload);
+      const lifecycle = taskLifecycleFields({}, payload, FieldValue.serverTimestamp());
+      const ref = await db.collection("tasks").add({ ...payload, completed: lifecycle.completed, completedAt: lifecycle.completedAt });
       return { id: ref.id };
     },
     getTask: async (taskId) => {
@@ -86,30 +96,38 @@ export function createFirestoreActionDeps() {
 
       return snapshot.data();
     },
-    updateTask: async (taskId, fields) => {
-      await db.collection("tasks").doc(taskId).update(fields);
+    updateTask: async (taskId, fields, userId) => {
+      const ref = db.collection("tasks").doc(taskId);
+      await db.runTransaction(async transaction => {
+        const snapshot = await transaction.get(ref);
+        if (!snapshot.exists) throw new Error("Task not found");
+        if (snapshot.data().userId !== userId) throw new Error("FORBIDDEN");
+        const lifecycle = taskLifecycleFields(snapshot.data(), fields, FieldValue.serverTimestamp());
+        // Keep the requested status spelling for action readback compatibility.
+        transaction.update(ref, { ...fields, completed: lifecycle.completed, completedAt: lifecycle.completedAt });
+      });
     },
-    deleteTask: async (taskId) => {
-      await db.collection("tasks").doc(taskId).delete();
+    deleteTask: async (taskId, userId) => {
+      const ref = db.collection("tasks").doc(taskId);
+      await db.runTransaction(async transaction => {
+        const snapshot = await transaction.get(ref);
+        if (!snapshot.exists || snapshot.data().userId !== userId) throw new Error("FORBIDDEN");
+        transaction.delete(ref);
+      });
     },
-    queryCalendarEvents: async (userId, options = {}) => {
+    queryCalendarEvents: async (userId) => {
       let eventsQuery = db
         .collection("calendarEvents")
         .where("userId", "==", userId);
 
-      if (options.startDate) {
-        eventsQuery = eventsQuery.where("startDate", ">=", options.startDate);
-      }
-
-      if (options.endDate) {
-        eventsQuery = eventsQuery.where("startDate", "<=", options.endDate);
-      }
+      // Compare full intervals in the shared timezone-aware conflict selector;
+      // filtering only startDate would miss spanning events and shifted dates.
 
       const snapshot = await eventsQuery.get();
 
       return snapshot.docs.map((eventDocument) => ({
-        id: eventDocument.id,
         ...eventDocument.data(),
+        id: eventDocument.id,
       }));
     },
     addCalendarEvent: async (payload) => {
@@ -125,11 +143,21 @@ export function createFirestoreActionDeps() {
 
       return snapshot.data();
     },
-    updateCalendarEvent: async (eventId, fields) => {
-      await db.collection("calendarEvents").doc(eventId).update(fields);
+    updateCalendarEvent: async (eventId, fields, userId) => {
+      const ref = db.collection("calendarEvents").doc(eventId);
+      await db.runTransaction(async transaction => {
+        const snapshot = await transaction.get(ref);
+        if (!snapshot.exists || snapshot.data().userId !== userId) throw new Error("FORBIDDEN");
+        transaction.update(ref, fields);
+      });
     },
-    deleteCalendarEvent: async (eventId) => {
-      await db.collection("calendarEvents").doc(eventId).delete();
+    deleteCalendarEvent: async (eventId, userId) => {
+      const ref = db.collection("calendarEvents").doc(eventId);
+      await db.runTransaction(async transaction => {
+        const snapshot = await transaction.get(ref);
+        if (!snapshot.exists || snapshot.data().userId !== userId) throw new Error("FORBIDDEN");
+        transaction.delete(ref);
+      });
     },
     writeAudit: async (record) => {
       const ref = await db.collection("aiActionLogs").add(record);

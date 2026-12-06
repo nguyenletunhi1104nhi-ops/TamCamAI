@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { recordEmbeddingAttempt, recordEmbeddingUsage } from "./operationalMetrics.js";
 
 export const LEGACY_HASH_EMBEDDING_MODEL = "tamcam-hash-ngram-multilingual-v1";
 export const LEGACY_HASH_EMBEDDING_VERSION = "legacy-hash-ngram-v1";
@@ -193,6 +194,7 @@ class OpenAICompatibleEmbeddingProvider {
     }
 
     return withRetry(async () => {
+      recordEmbeddingAttempt();
       const response = await fetch(`${this.baseUrl}/embeddings`, {
         method: "POST",
         headers: {
@@ -214,6 +216,8 @@ class OpenAICompatibleEmbeddingProvider {
         error.status = response.status;
         throw error;
       }
+
+      recordEmbeddingUsage(data.usage);
 
       const vectors = (data?.data || [])
         .sort((first, second) => Number(first.index || 0) - Number(second.index || 0))

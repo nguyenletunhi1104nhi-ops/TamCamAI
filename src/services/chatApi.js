@@ -1,4 +1,5 @@
 import { API_TIMEOUTS, apiRequest } from "./apiClient";
+import { ChatRequestError } from "../utils/chatRequestErrors.js";
 
 export async function sendChatMessage({
   aiServiceBaseUrl,
@@ -18,6 +19,7 @@ export async function sendChatMessage({
   persistentMemory,
   authToken = "",
   signal,
+  requestId,
 }) {
   const headers = {
     "Content-Type": "application/json",
@@ -48,13 +50,16 @@ export async function sendChatMessage({
       persistentMemory,
     }),
     signal,
+    requestId,
     timeoutMs: API_TIMEOUTS.AI,
     source: "chat-api",
     retryPolicy: {
-      maxAttempts: 2,
+      maxAttempts: 1,
       baseDelayMs: 400,
     },
   });
 
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw new ChatRequestError("response_parsing", "Invalid chat response");
+  if (!String(data.answer || data.reply || "").trim()) throw new ChatRequestError("empty_response", "Empty chat response");
   return data;
 }

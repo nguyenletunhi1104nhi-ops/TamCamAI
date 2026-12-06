@@ -47,7 +47,7 @@ function base64UrlDecode(value) {
 function parseJwt(token) {
   const [headerPart, payloadPart, signaturePart] = String(token || "").split(".");
 
-  if (!headerPart || !payloadPart || !signaturePart) {
+  if (String(token || "").length > 16384 || String(token || "").split(".").length !== 3 || !headerPart || !payloadPart || !signaturePart) {
     throw new Error("invalid-token-format");
   }
 
@@ -66,7 +66,7 @@ async function getFirebaseCerts() {
     return cachedCerts;
   }
 
-  const response = await fetch(FIREBASE_CERT_URL);
+  const response = await fetch(FIREBASE_CERT_URL, { signal: AbortSignal.timeout(5000), redirect: "error" });
 
   if (!response.ok) {
     throw new Error(`cert-fetch-failed:${response.status}`);
@@ -113,6 +113,14 @@ export function validateAuthenticatedUserPayload(authUser, payload = {}) {
   };
 }
 
+export function validateFirebaseClaims(payload, projectId, nowSeconds = Math.floor(Date.now() / 1000)) {
+  if (!Number.isFinite(payload.exp) || !Number.isFinite(payload.iat) || payload.exp <= nowSeconds || payload.iat > nowSeconds || payload.exp <= payload.iat) throw new Error("invalid-token-time");
+  if (payload.auth_time != null && (!Number.isFinite(payload.auth_time) || payload.auth_time > nowSeconds)) throw new Error("invalid-auth-time");
+  if (payload.aud !== projectId) throw new Error("token-audience-mismatch");
+  if (payload.iss !== `https://securetoken.google.com/${projectId}`) throw new Error("token-issuer-mismatch");
+  if (typeof payload.sub !== "string" || !payload.sub || payload.sub.length > 128) throw new Error("token-missing-subject");
+}
+
 export async function verifyFirebaseIdToken(idToken, options = {}) {
   const projectId =
     options.projectId ||
@@ -146,23 +154,7 @@ export async function verifyFirebaseIdToken(idToken, options = {}) {
     throw new Error("invalid-token-signature");
   }
 
-  const nowSeconds = Math.floor(Date.now() / 1000);
-
-  if (payload.exp <= nowSeconds) {
-    throw new Error("token-expired");
-  }
-
-  if (payload.aud !== projectId) {
-    throw new Error("token-audience-mismatch");
-  }
-
-  if (payload.iss !== `https://securetoken.google.com/${projectId}`) {
-    throw new Error("token-issuer-mismatch");
-  }
-
-  if (!payload.sub || typeof payload.sub !== "string") {
-    throw new Error("token-missing-subject");
-  }
+  validateFirebaseClaims(payload, projectId);
 
   return {
     uid: payload.sub,

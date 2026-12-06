@@ -118,7 +118,7 @@ function normalizeVectorRecord(record, fallbackIndex = 0) {
   };
 }
 
-function collectDocumentChunks(document) {
+export function collectDocumentChunks(document) {
   if (!document) return [];
 
   const chunks = Array.isArray(document.documentChunks) ? document.documentChunks : [];
@@ -159,7 +159,7 @@ function scoreLegacyChunks({ query, documents, documentIds, userId, topK }) {
   const candidates = (Array.isArray(documents) ? documents : [])
     .filter((document) => {
       if (!document) return false;
-      if (userId && document.userId && document.userId !== userId) return false;
+      if (userId && document.userId !== userId) return false;
       if (allowedDocumentIds.size && !allowedDocumentIds.has(document.id)) return false;
       return true;
     })
@@ -250,8 +250,8 @@ export async function retrieveRelevantChunks({
   if (!store && (provider.isSemantic() || !documents.length)) {
     try {
       store = createVectorStore();
-    } catch (error) {
-      storeCreationFailure = error?.message || "vector-store-create-failed";
+    } catch {
+      storeCreationFailure = "vector-store-create-failed";
     }
   }
   const requestedTopK = Math.max(1, Math.min(12, Number(topK) || DEFAULT_TOP_K));
@@ -285,9 +285,9 @@ export async function retrieveRelevantChunks({
       retrievalMode = "unavailable";
       failure = storeCreationFailure || "vector-store-unavailable";
     }
-  } catch (error) {
+  } catch {
     retrievalMode = provider.isSemantic() ? "unavailable" : "degraded_lexical";
-    failure = error?.message || "semantic-retrieval-failed";
+    failure = "semantic-retrieval-failed";
   }
 
   const shouldUseLegacyFallback =

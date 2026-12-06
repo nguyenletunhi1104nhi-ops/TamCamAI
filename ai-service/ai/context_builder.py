@@ -1,3 +1,4 @@
+from .task_state import is_task_active
 from .text import compact_text, normalize_text
 
 
@@ -29,7 +30,7 @@ def build_context(payload: dict) -> dict:
     relevant_tasks = [
         task
         for task in tasks
-        if not task.get("completed") and _is_relevant_task(normalized_message, task)
+        if is_task_active(task) and _is_relevant_task(normalized_message, task)
     ][:20]
 
     relevant_documents = [

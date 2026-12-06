@@ -25,6 +25,7 @@ import {
   retrieveRelevantChunks,
 } from "./utils/retrievalService.js";
 import { createVectorStore, getVectorStoreStatus } from "./utils/vectorStore.js";
+import { createDocumentSourceHandler, retrieveOwnedDocumentChunks } from "./utils/documentSources.js";
 import {
   extractBearerToken,
   requireFirebaseRequest,
@@ -41,9 +42,13 @@ import {
 import { createMemoryService } from "./utils/memoryService.js";
 import { getAdminFieldValue, getAdminFirestore } from "./utils/serverFirebase.js";
 
+import { createRequestLimiter } from "./utils/requestLimits.js";
+import { operationalMetrics, observeDatabaseRead, observeRetrieval } from "./utils/operationalMetrics.js";
+
 dotenv.config();
 
 const app = express();
+const limitAuthenticatedRequest = createRequestLimiter();
 const PORT = process.env.PORT || 5000;
 const AI_SERVICE_URL =
   process.env.AI_SERVICE_URL ||
@@ -69,7 +74,7 @@ app.use(
     },
   })
 );
-app.use(express.json());
+app.use(express.json({ limit: "256kb" }));
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -1491,7 +1496,7 @@ function buildAnalyzeResponse({
   };
 }
 
-function createFallbackAnalysis(file, text, reason, dataInsights = null) {
+function createFallbackAnalysis(file, text, _reason, dataInsights = null) {
   const metadata = inferLocalDocumentMetadata(text, file);
   const router = dataInsights?.analysisRouter;
   const tasks =
@@ -1505,7 +1510,7 @@ function createFallbackAnalysis(file, text, reason, dataInsights = null) {
 
   console.warn(
     "Using local document analyzer fallback:",
-    reason?.message || reason || "AI service unavailable"
+    "AI service unavailable"
   );
 
   return buildAnalyzeResponse({
@@ -1542,7 +1547,7 @@ async function analyzeWithAiService(file, text, dataInsights = null, authToken =
     );
   }
 
-  console.log("AI document analysis result:", aiData);
+  console.log("AI document analysis completed", { success: aiData?.success === true });
 
   if (!aiResponse.ok) {
     const error = new Error(
@@ -1655,11 +1660,7 @@ async function extractText(file) {
       return text;
     }
 
-    return [
-      `PRESENTATION: ${decodeFileName(file.originalname)}`,
-      "Server đã mở file PPTX nhưng chưa tìm thấy text trong các slide.",
-      "Nếu slide chủ yếu là ảnh, hãy xuất sang PDF có OCR hoặc gửi bản có text thật.",
-    ].join("\n");
+    return ""; // An explanatory placeholder is not document evidence.
   }
 
   if (extension === "pdf") {
@@ -1676,18 +1677,13 @@ async function extractText(file) {
     }
   }
 
-  return [
-    `FILE KHONG CO BO DOC NOI DUNG CUC BO: ${decodeFileName(file.originalname)}`,
-    `Kieu file: ${file.mimetype || extension || "unknown"}`,
-    `Dung luong: ${file.size} bytes`,
-    "TamCam AI da luu thong tin file, nhung server hien chua trich xuat duoc noi dung text tu dinh dang nay.",
-    "Hay chuyen file sang PDF, DOCX, PPTX, TXT, CSV hoac XLSX neu muon phan tich noi dung chi tiet.",
-  ].join("\n");
+  return "";
 }
 
 app.get("/", (req, res) => {
   res.json({
     message: "TamCam AI Server is running",
+    releaseCommit: process.env.RENDER_GIT_COMMIT || "",
   });
 });
 
@@ -1780,7 +1776,7 @@ app.get("/api/health", async (req, res) => {
   });
 });
 
-app.post("/api/ai-actions/execute", requireFirebaseRequest, async (req, res) => {
+app.post("/api/ai-actions/execute", requireFirebaseRequest, limitAuthenticatedRequest, operationalMetrics, async (req, res) => {
   try {
     const runtime = createAiActionServerRuntime(createFirestoreActionDeps());
     const result = await runtime.execute({
@@ -1789,14 +1785,14 @@ app.post("/api/ai-actions/execute", requireFirebaseRequest, async (req, res) => 
     });
 
     return res.status(result.statusCode).json(result.body);
-  } catch (error) {
-    console.error("AI action execution error:", error);
+  } catch {
+    console.error("AI action execution error:");
 
     return res.status(500).json({
       ok: false,
       status: "failed",
       error: "AI_ACTION_EXECUTION_FAILED",
-      message: error?.message || "Could not execute AI action.",
+      message: "Chưa xử lý được yêu cầu. Bạn hãy thử lại.",
     });
   }
 });
@@ -1813,7 +1809,7 @@ function createMemoryRuntime() {
   };
 }
 
-app.get("/api/memory", requireFirebaseRequest, async (req, res) => {
+app.get("/api/memory", requireFirebaseRequest, limitAuthenticatedRequest, operationalMetrics, async (req, res) => {
   try {
     const { memoryService } = createMemoryRuntime();
     const memories = await memoryService.listMemories(req.authUser.uid);
@@ -1822,17 +1818,17 @@ app.get("/api/memory", requireFirebaseRequest, async (req, res) => {
       success: true,
       memories,
     });
-  } catch (error) {
-    console.error("Memory list error:", error);
+  } catch {
+    console.error("Memory list error:");
 
     return res.status(500).json({
       success: false,
-      message: error?.message || "Could not list memories.",
+      message: "Chưa xử lý được yêu cầu. Bạn hãy thử lại.",
     });
   }
 });
 
-app.post("/api/memory", requireFirebaseRequest, async (req, res) => {
+app.post("/api/memory", requireFirebaseRequest, limitAuthenticatedRequest, operationalMetrics, async (req, res) => {
   try {
     const { memoryService } = createMemoryRuntime();
     const result = await memoryService.saveMemory(req.authUser.uid, req.body?.memory || req.body || {});
@@ -1841,17 +1837,17 @@ app.post("/api/memory", requireFirebaseRequest, async (req, res) => {
       success: result.ok,
       ...result,
     });
-  } catch (error) {
-    console.error("Memory save error:", error);
+  } catch {
+    console.error("Memory save error:");
 
     return res.status(500).json({
       success: false,
-      message: error?.message || "Could not save memory.",
+      message: "Chưa xử lý được yêu cầu. Bạn hãy thử lại.",
     });
   }
 });
 
-app.patch("/api/memory/:memoryId", requireFirebaseRequest, async (req, res) => {
+app.patch("/api/memory/:memoryId", requireFirebaseRequest, limitAuthenticatedRequest, operationalMetrics, async (req, res) => {
   try {
     const { memoryService } = createMemoryRuntime();
     const result = await memoryService.updateMemory(
@@ -1864,17 +1860,17 @@ app.patch("/api/memory/:memoryId", requireFirebaseRequest, async (req, res) => {
       success: result.ok,
       ...result,
     });
-  } catch (error) {
-    console.error("Memory update error:", error);
+  } catch {
+    console.error("Memory update error:");
 
     return res.status(500).json({
       success: false,
-      message: error?.message || "Could not update memory.",
+      message: "Chưa xử lý được yêu cầu. Bạn hãy thử lại.",
     });
   }
 });
 
-app.delete("/api/memory/:memoryId", requireFirebaseRequest, async (req, res) => {
+app.delete("/api/memory/:memoryId", requireFirebaseRequest, limitAuthenticatedRequest, operationalMetrics, async (req, res) => {
   try {
     const { memoryService } = createMemoryRuntime();
     const result = await memoryService.forgetMemory(req.authUser.uid, {
@@ -1885,17 +1881,17 @@ app.delete("/api/memory/:memoryId", requireFirebaseRequest, async (req, res) => 
       success: result.ok,
       ...result,
     });
-  } catch (error) {
-    console.error("Memory delete error:", error);
+  } catch {
+    console.error("Memory delete error:");
 
     return res.status(500).json({
       success: false,
-      message: error?.message || "Could not delete memory.",
+      message: "Chưa xử lý được yêu cầu. Bạn hãy thử lại.",
     });
   }
 });
 
-app.post("/api/memory/extract", requireFirebaseRequest, async (req, res) => {
+app.post("/api/memory/extract", requireFirebaseRequest, limitAuthenticatedRequest, operationalMetrics, async (req, res) => {
   try {
     const message = String(req.body?.message || "");
     const { memoryService } = createMemoryRuntime();
@@ -1954,35 +1950,36 @@ app.post("/api/memory/extract", requireFirebaseRequest, async (req, res) => {
           ? `Đã ghi nhớ: ${persisted.map((result) => result.memory.summary).join("; ")}`
           : "",
     });
-  } catch (error) {
-    console.error("Memory extraction error:", error);
+  } catch {
+    console.error("Memory extraction failed", { code: "unavailable" });
 
     return res.status(500).json({
       success: false,
-      message: error?.message || "Could not extract memory.",
+      message: "Chưa xử lý được bộ nhớ. Bạn hãy thử lại.",
     });
   }
 });
 
-app.post("/api/context/build", requireFirebaseRequest, async (req, res) => {
+app.post("/api/context/build", requireFirebaseRequest, limitAuthenticatedRequest, operationalMetrics, async (req, res) => {
   try {
     const { contextBuilder } = createMemoryRuntime();
     const context = await contextBuilder.buildUserContext({
       userId: req.authUser.uid,
       message: req.body?.message || "",
       conversationId: req.body?.conversationId || "",
+      timezone: req.body?.timezone,
     });
 
     return res.json({
       success: true,
       context,
     });
-  } catch (error) {
-    console.error("Context build error:", error);
+  } catch {
+    console.error("Context build failed", { code: "unavailable" });
 
     return res.status(500).json({
       success: false,
-      message: error?.message || "Could not build context.",
+      message: "Chưa tải được ngữ cảnh. Bạn hãy thử lại.",
     });
   }
 });
@@ -1994,8 +1991,8 @@ async function loadUserDocumentsForRetrieval(userId, documentIds = []) {
   if (allowedDocumentIds.size > 0) {
     const snapshots = await Promise.all(
       [...allowedDocumentIds].slice(0, 10).map(async (documentId) => {
-        const snapshot = await db.collection("documents").doc(documentId).get();
-        return snapshot.exists ? { id: snapshot.id, ...snapshot.data() } : null;
+        const snapshot = await observeDatabaseRead(() => db.collection("documents").doc(documentId).get());
+        return snapshot.exists ? { ...snapshot.data(), id: snapshot.id } : null;
       })
     );
 
@@ -2004,15 +2001,15 @@ async function loadUserDocumentsForRetrieval(userId, documentIds = []) {
     );
   }
 
-  const snapshot = await db
+  const snapshot = await observeDatabaseRead(() => db
     .collection("documents")
     .where("userId", "==", userId)
     .limit(20)
-    .get();
+    .get());
 
   return snapshot.docs.map((doc) => ({
-    id: doc.id,
     ...doc.data(),
+    id: doc.id,
   }));
 }
 
@@ -2160,9 +2157,16 @@ async function reindexUserDocument({ userId, documentId }) {
   };
 }
 
-app.post("/api/documents/search", requireFirebaseRequest, async (req, res) => {
+app.post("/api/documents/source", requireFirebaseRequest, limitAuthenticatedRequest, operationalMetrics, createDocumentSourceHandler({
+  loadDocument: async id => {
+    const snapshot = await observeDatabaseRead(() => getAdminFirestore().collection("documents").doc(id).get());
+    return snapshot.exists ? { ...snapshot.data(), id: snapshot.id } : null;
+  },
+}));
+
+app.post("/api/documents/search", requireFirebaseRequest, limitAuthenticatedRequest, operationalMetrics, async (req, res) => {
   try {
-    const query = String(req.body?.query || "").trim();
+    const query = String(req.body?.query || "").trim().slice(0, 4000);
 
     if (!query) {
       return res.status(400).json({
@@ -2179,13 +2183,14 @@ app.post("/api/documents/search", requireFirebaseRequest, async (req, res) => {
       req.authUser.uid,
       documentIds
     );
-    const retrieval = await retrieveRelevantChunks({
+    const retrieval = await observeRetrieval(() => retrieveOwnedDocumentChunks({
+      retrieve: retrieveRelevantChunks,
       userId: req.authUser.uid,
       query,
       documents,
       documentIds,
-      topK: req.body?.topK || 6,
-    });
+      topK: Math.max(1, Math.min(6, Number(req.body?.topK) || 6)),
+    }));
 
     return res.json({
       success: true,
@@ -2194,19 +2199,19 @@ app.post("/api/documents/search", requireFirebaseRequest, async (req, res) => {
       chunks: retrieval.chunks,
     });
   } catch (error) {
-    console.error("Document search error:", error);
+    console.error("Document search failed", { code: error?.code || "unavailable" });
 
     return res.status(500).json({
       success: false,
-      message: error?.message || "Could not search documents.",
+      message: "Chưa truy xuất được tài liệu. Bạn hãy thử lại.",
       errorKind: "document-search-failed",
     });
   }
 });
 
-app.post("/api/documents/answer", requireFirebaseRequest, async (req, res) => {
+app.post("/api/documents/answer", requireFirebaseRequest, limitAuthenticatedRequest, operationalMetrics, async (req, res) => {
   try {
-    const query = String(req.body?.query || "").trim();
+    const query = String(req.body?.query || "").trim().slice(0, 4000);
 
     if (!query) {
       return res.status(400).json({
@@ -2223,13 +2228,14 @@ app.post("/api/documents/answer", requireFirebaseRequest, async (req, res) => {
       req.authUser.uid,
       documentIds
     );
-    const retrieval = await retrieveRelevantChunks({
+    const retrieval = await observeRetrieval(() => retrieveOwnedDocumentChunks({
+      retrieve: retrieveRelevantChunks,
       userId: req.authUser.uid,
       query,
       documents,
       documentIds,
-      topK: req.body?.topK || 6,
-    });
+      topK: Math.max(1, Math.min(6, Number(req.body?.topK) || 6)),
+    }));
     const grounded = buildGroundedAnswer({ query, retrieval });
 
     return res.json({
@@ -2238,17 +2244,17 @@ app.post("/api/documents/answer", requireFirebaseRequest, async (req, res) => {
       retrieval,
     });
   } catch (error) {
-    console.error("Document answer error:", error);
+    console.error("Document answer failed", { code: error?.code || "unavailable" });
 
     return res.status(500).json({
       success: false,
-      message: error?.message || "Could not answer from documents.",
+      message: "Chưa trả lời được từ tài liệu. Bạn hãy thử lại.",
       errorKind: "document-answer-failed",
     });
   }
 });
 
-app.post("/api/documents/reindex", requireFirebaseRequest, async (req, res) => {
+app.post("/api/documents/reindex", requireFirebaseRequest, limitAuthenticatedRequest, operationalMetrics, async (req, res) => {
   try {
     const documentId = String(req.body?.documentId || "").trim();
 
@@ -2270,11 +2276,11 @@ app.post("/api/documents/reindex", requireFirebaseRequest, async (req, res) => {
       ...result,
     });
   } catch (error) {
-    console.error("Document reindex error:", error);
+    console.error("Document reindex failed", { code: error?.code || "unavailable" });
 
     return res.status(error.statusCode || 500).json({
       success: false,
-      message: error?.message || "Could not reindex document.",
+      message: "Chưa lập chỉ mục được tài liệu. Bạn hãy thử lại.",
       errorKind: "document-reindex-failed",
     });
   }
@@ -2283,6 +2289,8 @@ app.post("/api/documents/reindex", requireFirebaseRequest, async (req, res) => {
 app.post(
   "/api/analyze-document",
   requireFirebaseRequest,
+  limitAuthenticatedRequest,
+  operationalMetrics,
   upload.single("file"),
   async (req, res) => {
     try {
@@ -2294,6 +2302,10 @@ app.post(
       }
 
       const text = await extractText(req.file);
+      if (!String(text || "").trim()) {
+        return res.status(422).json({ success: false, errorKind: "document-text-unavailable",
+          message: "Chưa đọc được văn bản từ tệp. Hãy dùng định dạng có hỗ trợ; với PDF hoặc slide dạng ảnh, hãy tải bản có chữ hoặc đã OCR." });
+      }
       const dataInsights = await extractSpreadsheetDataInsights(req.file);
       let analysis;
 
@@ -2319,24 +2331,26 @@ app.post(
         }
       }
 
-      console.log("File:", req.file.originalname);
       console.log("Extracted characters:", text.length);
       console.log("Analysis source:", analysis.analysisSource);
       console.log("Detected tasks:", analysis.tasks.length);
 
       return res.json(analysis);
     } catch (error) {
-      console.error("Analyze document error:", error);
+      console.error("Analyze document failed", { code: error?.code || "unavailable" });
 
       return res.status(500).json({
         success: false,
-        message: error.message || "Cannot analyze document.",
+        message: "Chưa phân tích được tài liệu. Bạn hãy thử lại.",
       });
     }
   }
 );
 
 app.use((error, req, res, next) => {
+  if (res.headersSent) return next(error);
+  if (error?.type === "entity.too.large") return res.status(413).json({ success: false, message: "Nội dung yêu cầu quá lớn." });
+  if (error?.type === "entity.parse.failed") return res.status(400).json({ success: false, message: "Nội dung yêu cầu không hợp lệ." });
   if (error instanceof multer.MulterError) {
     if (error.code === "LIMIT_FILE_SIZE") {
       return res.status(400).json({
@@ -2347,11 +2361,11 @@ app.use((error, req, res, next) => {
 
     return res.status(400).json({
       success: false,
-      message: error.message,
+      message: "Không tải được tệp. Bạn hãy kiểm tra định dạng và thử lại.",
     });
   }
 
-  next(error);
+  return res.status(500).json({ success: false, message: "Chưa xử lý được yêu cầu. Bạn hãy thử lại." });
 });
 
 app.listen(PORT, () => {
