@@ -1669,7 +1669,9 @@ async function extractText(file) {
     });
 
     try {
-      const result = await parser.getText();
+      // Parser-generated page counters are not document evidence. Without OCR,
+      // an image-only PDF must remain empty and reach the existing 422 response.
+      const result = await parser.getText({ pageJoiner: "\n" });
 
       return result.text;
     } finally {
@@ -1683,7 +1685,6 @@ async function extractText(file) {
 app.get("/", (req, res) => {
   res.json({
     message: "TamCam AI Server is running",
-    releaseCommit: process.env.RENDER_GIT_COMMIT || "",
   });
 });
 

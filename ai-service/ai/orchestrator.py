@@ -120,7 +120,6 @@ def orchestrate_chat(payload: dict):
         "secondaryIntents": analysis["secondaryIntents"],
         "answer": answer,
         "reply": answer,
-        "confidenceLevel": "Cao" if analysis.get("confidence", 0) >= 0.9 else "Trung bình",
         "requiresConfirmation": True,
         "status": "pending_confirmation",
         "suggestedTasks": plan.get("suggestedTasks") or [],
@@ -326,7 +325,8 @@ def _metadata(analysis: dict, selected_skills: list[dict] | None = None) -> dict
         "provider": "orchestrator",
         "model": "tamcam-ai-orchestrator-v1",
         "orchestrator": "tamcam-ai-orchestrator",
-        "intentConfidence": analysis.get("confidence"),
+        "routingMethod": analysis.get("routingMethod"),
+        "routingReason": analysis.get("routingReason"),
         "availableSkills": get_available_skill_names(),
         "selectedSkills": selected_skill_names(selected_skills),
     }

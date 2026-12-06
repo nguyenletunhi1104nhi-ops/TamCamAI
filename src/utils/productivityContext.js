@@ -1,6 +1,7 @@
 import { completionDateKey, getTaskStatus, isTaskActive, isTaskCancelled, localDateKey,
   rankActiveTasks, summarizeTasks, taskDateKey, taskOccursOn } from "./taskState.js";
 import { dailySchedule } from "./dailySchedule.js";
+import { reasoningGate, selectConversationHistory, documentQuery } from "./intentRouting.js";
 
 export const CONTEXT_LIMITS = Object.freeze({ tasks: 12, events: 12, documents: 3, evidence: 6,
   history: 6, memories: 6, bytes: 18000 });
@@ -40,7 +41,7 @@ export function productivityIntent(message) {
 }
 
 export function requiresAiReasoning(message) {
-  return /^(?:(?:ban|hay|giup toi|giup minh|please|can you|could you)\s+)*(?:giai thich|tai sao|vi sao|lap luan|so sanh|phan tich|danh gia|explain|why|compare|analy[sz]e|evaluate)\b/.test(normalizeQuery(message));
+  return reasoningGate(message);
 }
 
 export function requestsFalseWriteClaim(message) {
@@ -128,10 +129,11 @@ export function compactContextEvent(event, timeZone) {
 export function selectProductivityContext({ message, tasks = [], events = [], now = new Date(), timeZone } = {}) {
   timeZone = userTimeZone(timeZone);
   const today = localDateKey(now, timeZone), summary = summarizeTasks(tasks, today, timeZone);
-  const text = normalizeQuery(message), related = /cong viec|task|viec|lich|hoc|deadline|han|ke hoach|uu tien|checklist/.test(text);
+  const text = normalizeQuery(message), related = /cong viec|task|viec|lich|hoc|deadline|han|ke hoach|uu tien|checklist/.test(text)
+    && (!reasoningGate(message) || /\b(?:cua toi|cua minh|toi co|toi can|cac cong viec)\b/.test(text));
   const ranked = rankActiveTasks(tasks, today, timeZone);
   const order = new Map(ranked.map((task, index) => [task, index]));
-  const selected = tasks.filter(task => !isTaskCancelled(task) && (related || relevance(message, task.title) > 0))
+  const selected = tasks.filter(task => !isTaskCancelled(task) && (related || (!reasoningGate(message) && relevance(message, task.title) > 0)))
     .sort((a, b) => relevance(message, b.title) - relevance(message, a.title) || (order.get(a) ?? 9999) - (order.get(b) ?? 9999))
     .slice(0, CONTEXT_LIMITS.tasks).map(task => compactContextTask(task, timeZone));
   const range = queryDateRange(message, today);
@@ -161,8 +163,7 @@ export function buildSelectiveChatContext({ message, tasks = [], events = [], do
   const taskItems = owned(bundle?.taskContext?.tasks || selected.tasks).slice(0, CONTEXT_LIMITS.tasks).map(task => compactContextTask(task, selected.timeZone));
   const calendarItems = owned(bundle?.calendarContext?.events || selected.events).slice(0, CONTEXT_LIMITS.events)
     .map(event => compactContextEvent(event, selected.timeZone));
-  const documentQuestion = /tai lieu|file|pdf|docx|xlsx|noi dung|tom tat|trong bang/.test(normalizeQuery(message)) ||
-    documents.some(doc => normalizeQuery(message).includes(normalizeQuery(doc.fileName)) && doc.fileName);
+  const documentQuestion = documentQuery(message, history, documents);
   const evidence = documentQuestion ? relevantContext.slice(0, CONTEXT_LIMITS.evidence).map(item => ({
     fileName: clip(item.fileName, 160), citationId: clip(item.citationId, 30), text: clip(item.text, 1000),
     documentId: clip(item.documentId, 128), chunkId: clip(item.chunkId, 200), sourceHash: clip(item.sourceHash, 128),
@@ -170,9 +171,7 @@ export function buildSelectiveChatContext({ message, tasks = [], events = [], do
     page: item.page, lineStart: item.lineStart, retrievalSource: clip(item.retrievalSource || item.source, 80) })) : [];
   const docs = documentQuestion ? owned(documents).filter(doc => evidence.some(item => item.fileName === doc.fileName) || relevance(message, doc.fileName) > 0)
     .slice(0, CONTEXT_LIMITS.documents).map(doc => ({ id: clip(doc.id, 128), fileName: clip(doc.fileName, 160), documentType: clip(doc.documentType, 50) })) : [];
-  const recent = history.filter(item => ["user", "assistant"].includes(item.role) && item.content).slice(-2);
-  const matching = history.slice(0, -2).filter(item => ["user", "assistant"].includes(item.role) && relevance(message, item.content) >= 2).slice(-4);
-  const result = { tasks: taskItems, documents: docs, history: [...matching, ...recent].slice(-CONTEXT_LIMITS.history)
+  const result = { tasks: taskItems, documents: docs, history: selectConversationHistory(message, history, CONTEXT_LIMITS.history)
     .map(item => ({ role: item.role, content: clip(item.content, 500) })), relevantContext: evidence,
     // Only policy-approved memories returned by the authenticated server. Never raw profile/email/settings.
     persistentMemory: (bundle?.userMemoryContext?.memories || []).filter(item => ["user_explicit", "user_confirmed"].includes(item.source) && item.allowAiContext !== false)

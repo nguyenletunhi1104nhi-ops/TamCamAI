@@ -1,0 +1,4 @@
+Mục A: Toán, hạn 11/12/2026.
+Mục B: Python, hạn 13/12/2026.
+Mục C: Báo cáo, hạn 16/12/2026.
+Tất cả mốc giờ dùng Asia/Ho_Chi_Minh.

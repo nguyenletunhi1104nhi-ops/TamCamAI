@@ -17,7 +17,7 @@ from ai.orchestrator import orchestrate_chat
 from ai.user_clock import user_today, user_zone
 from ai.task_state import is_task_active, is_task_completed, rank_active_tasks
 from ai.request_context import bound_chat_request
-from ai.routing_policy import requires_ai_reasoning, requests_false_write_claim, explicit_task_title
+from ai.routing_policy import requires_ai_reasoning, requests_false_write_claim, explicit_task_title, route_request
 from ai.response_metadata import CALLS, observe_generation, generate_with_trace, with_origin, evidence_sources, validated_sources, finalize_response
 from time import perf_counter
 from uuid import uuid4
@@ -30,7 +30,7 @@ from ai.skill_catalog import (
 from agents.data_analysis_agent import run_data_analysis_agent
 from services.firebase_auth import require_firebase_user
 from services.request_limits import REQUEST_LIMITS, BodySizeLimit
-from ai.operational_metrics import METRICS, record_context, token_usage
+from ai.operational_metrics import METRICS, record_context, record_prompt, token_usage
 from services.document_evidence import verify_document_evidence, guard_document_actions, allow_document_actions
 
 load_dotenv()
@@ -94,6 +94,7 @@ class GroqChatModel:
         return observe_generation("groq", model, lambda: self._generate_content_with_model(prompt, model))
 
     def _generate_content_with_model(self, prompt: str, model: str):
+        record_prompt(prompt)
         payload = {
             "model": model,
             "messages": [
@@ -192,6 +193,7 @@ class OpenAIChatModel:
         return observe_generation("openai", model, lambda: self._generate_content_with_model(prompt, model))
 
     def _generate_content_with_model(self, prompt: str, model: str):
+        record_prompt(prompt)
         payload = {
             "model": model,
             "messages": [
@@ -3986,7 +3988,7 @@ TRẠNG THÁI TRUY HỒI:
 
     # Reasoning without personal evidence needs no planner demonstrations or action schema.
     # Keep the selected history, same provider/model and strict answer-only contract.
-    if requires_ai_reasoning(message) and not any((tasks, documents, relevant_context, persistent_memory)):
+    if route_request(message, history)['route'] == 'llm' and not any((tasks, documents, relevant_context, persistent_memory)):
         prompt = """Bạn là TamCam AI. Trả lời trực tiếp, rõ ràng, có giải thích khi cần.
 Trả lời bằng tiếng Việt trừ khi người dùng yêu cầu ngôn ngữ khác.
 Không có dữ liệu cá nhân hay tài liệu được truy xuất trong request này. Không đoán dữ liệu còn thiếu.
@@ -3996,7 +3998,7 @@ Trả JSON hợp lệ, không bọc code fence, theo mẫu:
 {"intent":"GENERAL_CONVERSATION","answer":"nội dung trả lời","sources":[],"suggestedTasks":[],"requiresConfirmation":false}
 """ + "\nLỊCH SỬ:\n" + json.dumps(history or [], ensure_ascii=False) + "\nCÂU HỎI:\n" + message
 
-    if re.search(r"\b(file|pdf|docx|xlsx|document)\b|tài liệu|văn bản", message, re.I) and not evidence_sources(relevant_context):
+    if route_request(message, history, bool(relevant_context))['documentContext'] and not evidence_sources(relevant_context):
         return with_origin({"success": True, "intent": "DOCUMENT_CONTEXT_UNAVAILABLE",
                             "answer": "Mình chưa truy xuất được nội dung tài liệu liên quan nên chưa thể kết luận về file. Bạn hãy kiểm tra tài liệu đã tải lên hoặc chọn lại đoạn cần hỏi.",
                             "suggestedTasks": []}, "local_rule", fallbackReason="document_content_unavailable")
@@ -4324,7 +4326,6 @@ def find_tasks_by_date_query(tasks, message: str, timezone_name="Asia/Ho_Chi_Min
 def home():
     return {
         "service": "TamCam AI Service",
-        "releaseCommit": os.getenv("RENDER_GIT_COMMIT", ""),
         "status": "running",
         "provider": AI_PROVIDER,
         "model": get_active_model_name(),
@@ -4781,7 +4782,7 @@ def chat(request: ChatRequest, http_request: Request, user: dict = Depends(requi
             metrics["evidenceVerificationMs"] = round((perf_counter() - retrieval_started) * 1000, 3)
             result = handle_chat(request, user)
             record_context(request)
-            result = guard_document_actions(result, request.message, bool(request.relevantContext), read_only=requires_ai_reasoning(request.message))
+            result = guard_document_actions(result, request.message, bool(request.relevantContext), read_only=not allow_document_actions(request.message))
             result = finalize_response(result, calls=calls, conversation_id=request.conversationId, request_id=request_id, started=started)
             result["metadata"]["performance"] = metrics
             return result
@@ -4801,8 +4802,15 @@ def handle_chat(request: ChatRequest, user: dict):
                 "metadata": {"provider": "server-rules", "model": "shared-productivity-rules"}}
     if requests_false_write_claim(request.message):
         return {"success": True, "answer": "Mình chưa ghi thay đổi nào vào dữ liệu nên không thể xác nhận đã tạo, sửa hoặc xóa công việc. Bạn có thể yêu cầu một đề xuất cụ thể để xem và xác nhận trước khi lưu.", "suggestedTasks": []}
-    document_question = bool(request.relevantContext or re.search(r"\b(file|pdf|docx|xlsx|document)\b|tài liệu|văn bản", request.message, re.I))
-    if requires_ai_reasoning(request.message) or (document_question and not allow_document_actions(request.message)):
+    route = route_request(request.message, request.history, bool(request.relevantContext))
+    if METRICS.get() is not None:
+        METRICS.get()['routing'] = {key:route[key] for key in ('route','reason','policyVersion','mixedIntent')}
+    if route['route'] == 'clarify':
+        return {'success': True, 'intent': 'CLARIFY', 'requiresClarification': True,
+                'answer': 'Bạn muốn nói đến khái niệm, công việc hay lịch nào? Bạn cho mình tên hoặc nội dung cần xử lý nhé.',
+                'suggestedTasks': [], 'requiresConfirmation': False}
+    document_question = route['documentContext']
+    if route['route'] in ('llm', 'document') or route['mixedIntent'] or (route['route'] == 'action' and requires_ai_reasoning(request.message)) or (document_question and route['route'] == 'action'):
         return ask_gemini_work_assistant(request.message, request.tasks, request.documents, request.history,
             request.relevantContext, request.retrievalStatus, request.feedbackMemory, request.qLearningPolicy,
             request.conversationSummary, request.userProfile, request.persistentMemory, request.contextBundle,
@@ -4839,7 +4847,7 @@ def handle_chat(request: ChatRequest, user: dict):
     if orchestrated_reply:
         return orchestrated_reply
 
-    intent = detect_intent(message)
+    intent = 'CREATE_TASK' if explicit_task_title(request.message) else detect_intent(message)
     recurring_reminder_reply = build_recurring_reminder_from_message(
         request.message
     )

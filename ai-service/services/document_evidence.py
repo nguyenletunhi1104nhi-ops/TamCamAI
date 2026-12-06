@@ -10,6 +10,7 @@ from urllib.parse import quote
 import requests
 from fastapi import HTTPException
 from ai.operational_metrics import record_read
+from ai.routing_policy import explicit_write_request, route_request
 
 
 def decode_value(value):
@@ -93,8 +94,7 @@ def verify_document_evidence(request, user_id, bearer, loader=None):
 
 def allow_document_actions(message):
     # Action authority must come from the current user's request, never retrieved text/history.
-    normalized = "".join(char for char in unicodedata.normalize("NFD", message.lower()) if not unicodedata.combining(char)).replace("đ", "d")
-    return bool(re.match(r"^(?:(?:ban|hay|giup|toi|minh|muon|can|lam on|please|can you|could you|help me|i want to)\s+)*(?:tao|lap|len lich|them|sua|cap nhat|xoa|danh dau|hoan thanh|mo lai|create|schedule|add|update|delete|complete|reopen|nhac|remind)\b", normalized))
+    return explicit_write_request(message) or route_request(message)['route'] == 'planning'
 
 
 def guard_document_actions(result, message, has_evidence, read_only=False):

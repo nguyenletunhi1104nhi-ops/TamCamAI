@@ -1,3 +1,4 @@
+import { documentQuery, documentRetrievalQuery, isSingleTaskRequest } from "../../utils/intentRouting.js";
 import { useEffect, useRef, useState } from "react";
 import "./Chat.css";
 import { ConversationManager } from "./components/ConversationManager.jsx";
@@ -138,6 +139,9 @@ function Chat() {
   const { tasks, setTasks, loading: loadingTasks, error: tasksError, retry: retryTasks } = useUserTasks();
   const [calendarEvents, setCalendarEvents] = useState([]);
   const [documents, setDocuments] = useState([]);
+  const [loadingDocuments, setLoadingDocuments] = useState(true);
+  const [documentsLoadError, setDocumentsLoadError] = useState(false);
+  const [documentsLoadAttempt, setDocumentsLoadAttempt] = useState(0);
   const [conversations, setConversations] = useState([]);
   const conversationMetaRef = useRef(new Map());
   const remoteConversationIdsRef = useRef(new Set());
@@ -623,8 +627,10 @@ function Chat() {
     let active = true;
     const uid = chatUser?.uid;
     async function fetchTasks() {
+      setLoadingDocuments(true); setDocumentsLoadError(false);
       if (!uid) {
         setDocuments(getLocalDocuments());
+        setLoadingDocuments(false);
         return;
       }
 
@@ -677,13 +683,16 @@ function Chat() {
       } catch {
         if (!active) return;
         console.error("Get chat tasks error:");
+        setDocumentsLoadError(true);
         setDocuments(getLocalDocuments());
+      } finally {
+        if (active) setLoadingDocuments(false);
       }
     }
 
     fetchTasks();
     return () => { active = false; };
-  }, [chatUser?.uid]);
+  }, [chatUser?.uid, documentsLoadAttempt]);
 
   useEffect(() => {
     const feedbackMap = {};
@@ -4573,48 +4582,7 @@ function Chat() {
     ].join("\n");
   };
 
-  const shouldAnswerDocumentQuestion = (userMessage) => {
-    const text = normalizeIntentText(userMessage);
-
-    return (
-      text.includes("tai lieu") ||
-      text.includes("file") ||
-      text.includes("van ban") ||
-      text.includes("pdf") ||
-      text.includes("docx") ||
-      text.includes("excel") ||
-      text.includes("xlsx") ||
-      text.includes("csv") ||
-      text.includes("document") ||
-      text.includes("upload") ||
-      text.includes("du lieu") ||
-      text.includes("data") ||
-      text.includes("don hang") ||
-      text.includes("loai don") ||
-      text.includes("bao nhieu loai") ||
-      text.includes("co tong bao nhieu") ||
-      text.includes("quy trinh") ||
-      text.includes("nghiep vu") ||
-      text.includes("tong hop") ||
-      text.includes("nhan vien") ||
-      text.includes("sinh nhat") ||
-      text.includes("ngay sinh") ||
-      text.includes("tung nguoi") ||
-      text.includes("phan tich") ||
-      text.includes("tom tat") ||
-      text.includes("noi dung") ||
-      text.includes("thong tin") ||
-      text.includes("no nhu the nao") ||
-      text.includes("nhu the nao") ||
-      text.includes("y chinh") ||
-      text.includes("tim doan") ||
-      text.includes("deadline trong") ||
-      text.includes("workflow") ||
-      text.includes("chia nhiem vu") ||
-      text.includes("chia viec") ||
-      text.includes("huong giai quyet")
-    );
-  };
+  const shouldAnswerDocumentQuestion = (userMessage, history = []) => documentQuery(userMessage, history, documents);
 
   const answerDocumentQuestion = (userMessage) => {
     if (!shouldAnswerDocumentQuestion(userMessage) && !isBirthdayTaskRequest(userMessage)) {
@@ -5475,8 +5443,8 @@ function Chat() {
       .slice(0, 6);
   };
 
-  const buildServerDocumentRagContext = async (pendingUserMessage, authToken, signal) => {
-    if (!authToken || documents.length === 0 || !shouldAnswerDocumentQuestion(pendingUserMessage)) {
+  const buildServerDocumentRagContext = async (pendingUserMessage, authToken, signal, history = []) => {
+    if (!authToken || documents.length === 0 || !shouldAnswerDocumentQuestion(pendingUserMessage, history)) {
       return {
         items: [],
         status: {
@@ -5492,7 +5460,7 @@ function Chat() {
         .filter((id) => id && !String(id).startsWith("local-doc-"))
         .slice(0, 8);
       const result = await searchDocumentsForQuestion({
-        query: pendingUserMessage,
+        query: documentRetrievalQuery(pendingUserMessage, history),
         documentIds,
         topK: 6,
         authToken,
@@ -7031,6 +6999,10 @@ function Chat() {
     if (!auth.currentUser) throw new ChatRequestError("AUTH_REQUIRED", "Authentication required", { retryable: false });
     const authToken = await auth.currentUser.getIdToken();
     if (!canAccept()) return;
+    if (shouldAnswerDocumentQuestion(cleanMessage, request.history) && (loadingDocuments || documentsLoadError)) {
+      if (documentsLoadError) setDocumentsLoadAttempt(value => value + 1);
+      throw new ChatRequestError('context_retrieval', 'Document inventory not synchronized');
+    }
 
     if (authToken) {
       requestManager.phase(request, "processing", "memory");
@@ -7064,7 +7036,9 @@ function Chat() {
     }
 
     if (!canAccept()) return;
-    const bypassLocalActions = requiresAiReasoning(cleanMessage) || requestsFalseWriteClaim(cleanMessage);
+    const singleTaskRequest = isSingleTaskRequest(cleanMessage);
+    const bypassLocalActions = requiresAiReasoning(cleanMessage) || requestsFalseWriteClaim(cleanMessage)
+      || singleTaskRequest || shouldAnswerDocumentQuestion(cleanMessage, request.history);
     const calendarAgentReply = bypassLocalActions ? null : createCalendarAgentReply(cleanMessage);
 
     if (calendarAgentReply) {
@@ -7115,15 +7089,15 @@ function Chat() {
     let serverContextResult;
     if (needsPersonalContext(cleanMessage, request.history)) {
       requestManager.phase(request, "retrieving_context", "context");
-      try { serverContextResult = await buildServerContext({ message: cleanMessage, conversationId, signal }, authToken); }
+      try { serverContextResult = await buildServerContext({ message: documentRetrievalQuery(cleanMessage, request.history), conversationId, signal }, authToken); }
       catch (error) { if (signal.aborted || error.status === 401 || error.status === 403) throw error; throw new ChatRequestError("context_retrieval", "Context retrieval failed"); }
     }
     if (!canAccept()) return;
     const contextBundle = serverContextResult?.context || null;
     let serverDocumentRag = { items: [], status: { retrievalMode: "unavailable", reason: "not-requested" } };
-    if (documents.length && shouldAnswerDocumentQuestion(cleanMessage)) {
+    if (documents.length && shouldAnswerDocumentQuestion(cleanMessage, request.history)) {
       requestManager.phase(request, "retrieving_context", "documents");
-      try { serverDocumentRag = await buildServerDocumentRagContext(cleanMessage, authToken, signal); }
+      try { serverDocumentRag = await buildServerDocumentRagContext(cleanMessage, authToken, signal, request.history); }
       catch (error) { if (signal.aborted || error.status === 401 || error.status === 403) throw error; throw new ChatRequestError("context_retrieval", "Document retrieval failed"); }
     }
     if (!canAccept()) return;
@@ -7201,6 +7175,7 @@ if (data.task) {
 }
 
 if (
+  !bypassLocalActions &&
   classifyLocalChatIntent(cleanMessage) === "CREATE_TASK_OR_REMINDER" &&
   isWeakAssistantReply(assistantReply) &&
   suggestedTasks.length === 0 &&
@@ -7218,7 +7193,7 @@ if (
   }
 }
 
-if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistantReply)) {
+if (!auth.currentUser && shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistantReply)) {
   const documentFallback = normalizeAssistantResult(
     answerDocumentQuestion(cleanMessage)
   );
@@ -7628,7 +7603,7 @@ if (shouldAnswerDocumentQuestion(cleanMessage) && isWeakAssistantReply(assistant
         onKeyDown={handleKeyDown}
         onSend={() => handleSend()}
         isSending={isSending}
-        disabled={loadingConversations}
+        disabled={loadingConversations || (loadingDocuments && shouldAnswerDocumentQuestion(message, messages))}
         onCancel={() => handleCancelRequest(activeConversationId)}
       />
     </div>

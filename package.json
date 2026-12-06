@@ -4,6 +4,13 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "test:phase12": "node scripts/phase12-regression.mjs",
+    "test:phase12:context": "node scripts/phase12-context-test.mjs",
+    "test:phase12:extraction": "node scripts/phase12-document-extraction.mjs",
+    "test:phase12:staging": "node scripts/phase12-staging.mjs",
+    "test:phase12:staging:local": "node scripts/phase12-run-staging-local.mjs",
+    "review:phase12:import": "node scripts/phase12-review-import.mjs",
+    "test:phase12:rules": "node scripts/phase12-firestore-rules.mjs",
     "test:chat-reading-ui": "node scripts/chat-reading-ux-test.mjs",
     "test:ai-proposals": "node scripts/ai-action-proposals-test.mjs",
     "test:ai-proposals-ui": "node scripts/ai-action-proposal-ui-test.mjs",
@@ -63,6 +70,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@firebase/rules-unit-testing": "^5.0.2",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.0.3",

@@ -84,6 +84,11 @@ def build_study_work_plan(context: dict) -> dict:
     feasibility = _build_feasibility(required_minutes, available_minutes, validation)
 
     warnings = []
+    warnings.append({'type':'HEURISTIC_DRAFT', 'message':
+        'Đây là lịch nháp theo heuristic, chưa tối ưu toàn cục; chưa xác minh đầy đủ deadline, phụ thuộc, giờ nghỉ và khả năng hoàn thành.'})
+    if any(not task.get('durationMinutes') and not task.get('estimatedDurationMinutes') for task in context.get('relevantTasks') or []):
+        warnings.append({'type':'DURATION_ASSUMPTION', 'message':
+            'Có công việc chưa có thời lượng; bản nháp đang dùng thời lượng mặc định và cần bạn chỉnh trước khi xác nhận.'})
     if not hard_busy_blocks:
         warnings.append(
             {
@@ -330,8 +335,9 @@ def _build_feasibility(required_minutes: int, available_minutes: int, validation
         "availableMinutes": available_minutes,
         "conflictCount": validation.get("conflictCount", 0),
         "hardConstraintViolations": validation.get("hardConstraintViolations") or [],
-        "workloadBalanceScore": 0.78 if risk in ["LOW", "MEDIUM"] else 0.45,
-        "restQualityScore": 0.76 if risk in ["LOW", "MEDIUM"] else 0.4,
+        "evaluationMethod": "heuristic-capacity-with-assumed-availability; not calibrated probability",
+        "workloadBalanceScore": None,
+        "restQualityScore": None,
     }
 
 

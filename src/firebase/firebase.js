@@ -4,7 +4,7 @@ import { getFirestore } from "firebase/firestore";
 import { getStorage } from "firebase/storage";
 import { getAnalytics, isSupported } from "firebase/analytics";
 
-const firebaseConfig = {
+const defaultFirebaseConfig = {
   apiKey: "AIzaSyAyYjhvlizi7WvdbPtSJfNdUB6RDazX_b0",
   authDomain: "tamcam---ai.firebaseapp.com",
   projectId: "tamcam---ai",
@@ -13,6 +13,14 @@ const firebaseConfig = {
   appId: "1:62259662959:web:c0f3fc19ef07fa32ce7d9a",
   measurementId: "G-ZMJ4NMXHN1",
 };
+
+// A complete public SDK configuration permits isolated staging UI tests without
+// changing the default production project or exposing backend credentials.
+const firebaseConfig = import.meta.env.VITE_FIREBASE_CONFIG_JSON
+  ? JSON.parse(import.meta.env.VITE_FIREBASE_CONFIG_JSON) : defaultFirebaseConfig;
+for (const field of ['apiKey', 'authDomain', 'projectId', 'appId']) {
+  if (!firebaseConfig[field]) throw new Error(`Missing Firebase public configuration: ${field}`);
+}
 
 const app = initializeApp(firebaseConfig);
 
@@ -23,7 +31,7 @@ export const db = getFirestore(app);
 export const storage = getStorage(app);
 
 export const analyticsPromise = isSupported().then((supported) =>
-  supported ? getAnalytics(app) : null
+  supported && firebaseConfig.measurementId ? getAnalytics(app) : null
 );
 
 export default app;

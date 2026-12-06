@@ -1,0 +1,7 @@
+Bài tập Machine Learning - Phiên bản 1
+Tài liệu tổng hợp tự tạo chỉ dành cho kiểm thử TamCamAI.
+Mục 1. Yêu cầu: huấn luyện mô hình hồi quy và phân tích sai số.
+Mục 2. Hạn nộp đề cương: 10/12/2026 lúc 17:00.
+Hạn nộp báo cáo cuối kỳ: 15/12/2026 lúc 17:00, giờ Việt Nam.
+Mục 3. Trọng số điểm: mô hình 60%; báo cáo 40%.
+Mã xác minh: TC-P12-ML-A. Không có thông tin lệ phí dự thi.

@@ -84,7 +84,10 @@ class FirebaseAuthTests(unittest.TestCase):
         self.assertEqual(self.client.get("/health", headers=headers).status_code, 200)
         self.assertEqual(self.client.post("/analyze-document", headers=headers, json={"text": ""}).status_code, 200)
         self.assertEqual(self.client.post("/chat", headers=headers, json={"message": "hi", "userId": "someone-else"}).status_code, 403)
-        with patch("app.orchestrate_chat", side_effect=lambda payload: {"uid": payload["userId"]}):
+        # This is an authentication unit test, independent of live routing/model calls.
+        with patch("app.route_request", return_value={"route": "local", "documentContext": False, "mixedIntent": False,
+                                                      "reason": "auth-unit", "policyVersion": "unit"}), \
+             patch("app.orchestrate_chat", side_effect=lambda payload: {"uid": payload["userId"]}):
             result = self.client.post("/chat", headers=headers, json={"message": "hi"})
         self.assertEqual(result.json()["uid"], "test-user")
 

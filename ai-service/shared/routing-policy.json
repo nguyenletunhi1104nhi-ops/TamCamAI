@@ -1,0 +1,15 @@
+{
+  "version": "phase12-1",
+  "description": "Observable linguistic signals, not confidence probabilities or fixed answers. Shared browser/server gates.",
+  "prefix": "^(?:(?:ban|hay|giup|toi|minh|muon|can|lam on|vui long|please|can you|could you|help me|i want to)\\s+)*",
+  "write": "(?:tao|them|sua|cap nhat|xoa|danh dau|hoan thanh|mo lai|doi|doi han|dich|create|add|update|delete|complete|reopen|nhac|remind)\\b",
+  "planning": "(?:lap (?:lich|ke hoach)|len (?:lich|ke hoach)|sap xep (?:lich|cong viec)|phan bo thoi gian|schedule|plan)\\b",
+  "reasoning": "\\b(?:giai thich|giai thich|tai sao|vi sao|lap luan|so sanh|phan tich|danh gia|explain|why|compare|analy[sz]e|evaluate|la gi|nghia la|hoat dong nhu the nao|uu (?:va )?nhuoc diem|co chac|khac .+ diem nao|tinh xac suat|tinh trung binh|viet ham|huong dan)\\b",
+  "document": "\\b(?:(?:trong|theo|tu|cac|hai|nhung|tom tat|doc|chon|noi dung) .{0,50}(?:tai lieu|file|van ban|pdf|docx)|tai lieu|file|pdf|docx|xlsx|document|\\S+\\.(?:pdf|docx|txt))\\b",
+  "retrieval": "\\b(?:hom nay|ngay mai|ngay kia|tuan nay|tuan sau|qua han|overdue|bao nhieu|so luong|tong so|uu tien|lam gi truoc|deadline gan nhat)\\b",
+  "personalEntity": "\\b(?:cong viec|viec|task|lich|deadline|han|hoan thanh|can lam|uu tien|overdue)\\b",
+  "reference": "\\b(?:no|cai do|viec do|lich do|buoi do|ke tren|vua roi|it|that|those)\\b",
+  "followup": "^(?:(?:ban|hay|giup toi|giup minh|please)\\s+)*(?:cho (?:toi |minh )?(?:mot )?vi du|noi ro hon|noi tiep|giai thich lai|trinh bay (?:duoi|thanh)|viet (?:lai|ngan)|rut gon|don gian hon|tiep tuc|them vi du)\\b",
+  "mixedWrite": "\\b(?:va|roi|sau do)\\s+(?:(?:hay|giup toi|giup minh)\\s+)*(?:tao|them|cap nhat|xoa|lap lich)\\b",
+  "multipleItems": "\\b(?:tao|them|create|add)\\s+(?:[2-9][0-9]*|1[0-9]+|hai|ba|bon|nam|nhieu|cac)\\s+(?:task|cong viec|nhiem vu|su kien)\\b"
+}

@@ -56,7 +56,7 @@ const auth = { currentUser: { uid: "owner", email: "fixture@example.invalid", ge
 const authUser = auth.currentUser;
 const calls = [], writes = [], memoryCalls = [], contextCalls = [], actionCalls = [];
 const fixtureTasks = [], fixtureEvents = [];
-let failPersistence = false, failContext = false, heldContext = null, heldAction = null, renderer;
+let failPersistence = false, failContext = false, heldContext = null, heldAction = null, heldDocuments = null, renderer;
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 const defer = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
 const originalFetch = globalThis.fetch;
@@ -69,7 +69,7 @@ const firestore = {
   collection: (_db, name) => ({ name }), doc: (_db, name, id) => ({ name, id }), where: () => ({}), query: ref => ref,
   serverTimestamp: () => "server-time", addDoc: async () => ({ id: "new-conversation" }), deleteDoc: async () => {},
   getDoc: async () => ({ exists: () => true, data: () => ({ settings: {} }) }),
-  getDocs: async ref => ({ docs: ref.name === "chatConversations" ? ["a", "b"].map(id => ({ id, data: () => ({ title: `Conversation ${id.toUpperCase()}`, messages: [{ id: `welcome-${id}`, role: "assistant", content: `Welcome ${id}` }] }) })) : [] }),
+  getDocs: async ref => ref.name === 'documents' && heldDocuments ? heldDocuments.promise : ({ docs: ref.name === "chatConversations" ? ["a", "b"].map(id => ({ id, data: () => ({ title: `Conversation ${id.toUpperCase()}`, messages: [{ id: `welcome-${id}`, role: "assistant", content: `Welcome ${id}` }] }) })) : [] }),
   updateDoc: async (ref, payload) => { writes.push({ id: ref.id, payload }); if (failPersistence) throw new Error("fixture database error"); },
   setDoc: async (ref, payload) => { writes.push({ id: ref.id, payload }); if (failPersistence) throw new Error("fixture database error"); },
 };
@@ -133,6 +133,14 @@ async function send(value) { await input(value); await act(async () => { void bu
 async function respond(call, reply) { await act(async () => { call.resolve(new Response(JSON.stringify({ success: true, reply }), { status: 200, headers: { "Content-Type": "application/json" } })); await tick(); }); }
 async function unmount() { await act(async () => { renderer.unmount(); await tick(); }); }
 try {
+  heldDocuments = defer(); await mount(); await input('Theo tài liệu, hạn nộp là ngày nào?');
+  assert.equal(button('Gửi tin nhắn').props.disabled, true);
+  assert.equal(calls.length, 0);
+  await act(async () => { heldDocuments.resolve({ docs: [] }); await tick(); });
+  assert.equal(button('Gửi tin nhắn').props.disabled, false);
+  heldDocuments = null; await unmount();
+  console.log('PASS actual Chat: document questions wait for Firestore inventory; independent knowledge does not require document loading');
+
   await mount(); await input("Explain gravity");
   await act(async () => { const click = button("Gửi tin nhắn").props.onClick; void click(); void click(); await tick(); });
   assert.equal(calls.length, 1); assert.ok(button("Dừng chờ phản hồi"));

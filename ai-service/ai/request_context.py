@@ -6,6 +6,7 @@ the allowlist and size limits; it never imports arbitrary profile or DB fields.
 import json
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from .task_state import task_status
+from .history_selection import select_history
 
 LIMIT_BYTES = 18000
 
@@ -46,7 +47,7 @@ def bound_chat_request(request, user_id):
                           "documentType": text(item.get("documentType"), 50)}
                          for item in request.documents if owned(item)][:3]
     request.history = [{"role": item["role"], "content": text(item.get("content"), 500)}
-                       for item in request.history if isinstance(item, dict) and item.get("role") in ("user", "assistant")][-6:]
+                       for item in select_history(request.message, request.history)]
     request.relevantContext = [{key: item[key] for key in ("fileName", "citationId", "page", "lineStart", "retrievalSource", "documentId", "chunkId", "sourceHash", "documentType", "heading") if key in item}
                               | {"text": text(item.get("text") or item.get("content"), 1000)}
                               for item in request.relevantContext[:6] if isinstance(item, dict)]

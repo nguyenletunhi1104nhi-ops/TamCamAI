@@ -1,33 +1,19 @@
+from .history_selection import contextual_followup, select_history
+from .routing_policy import signal
 from .text import normalize_text
-import re
-
-
-REFERENCE_TOKENS = ["no", "cai do", "lich tren", "buoi do", "nhu luc nay", "them cai nay"]
 
 
 def resolve_references(context: dict, request_analysis: dict) -> dict:
-    normalized = context.get("normalizedMessage") or ""
-    has_reference = any(re.search(r"\b" + re.escape(token) + r"\b", normalized) for token in REFERENCE_TOKENS)
-    recent_entities = []
-
-    for message in reversed(context.get("recentMessages") or []):
-        content = normalize_text(message.get("content") or message.get("message") or "")
-        if "ielts" in content:
-            recent_entities.append(
-                {
-                    "type": "topic",
-                    "value": "IELTS study plan",
-                    "source": "recent_message",
-                    "confidence": 0.82,
-                }
-            )
-            break
-
-    confidence = 0.9 if not has_reference else (0.82 if recent_entities else 0.35)
-    return {
-        "hasReference": has_reference,
-        "resolvedReferences": recent_entities,
-        "confidence": confidence,
-        "needsClarification": has_reference and not recent_entities,
-    }
-
+    message = context.get('message') or context.get('normalizedMessage') or ''
+    has_reference = signal('reference', normalize_text(message))
+    history = select_history(message, context.get('recentMessages') or [])
+    anchor = next((item for item in reversed(history)
+                   if item['role'] == 'user' and not contextual_followup(item['content'])), None)
+    mutation = request_analysis.get('primaryIntent') in {
+        'UPDATE_TASK','DELETE_TASK','COMPLETE_TASK','UPDATE_CALENDAR_EVENT','DELETE_CALENDAR_EVENTS'}
+    # A conversational topic does not identify a database record.
+    return {'hasReference':has_reference,
+            'resolvedReferences':[{'type':'conversation_topic','value':anchor['content'][:500],
+                                   'source':'recent_user_message'}] if anchor else [],
+            'resolutionMethod':'latest_explicit_user_topic',
+            'needsClarification':has_reference and (mutation or not anchor)}

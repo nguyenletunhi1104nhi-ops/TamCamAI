@@ -128,9 +128,10 @@ const report = { generatedAt: new Date().toISOString(), mode: "deterministic-fix
     fixtureP95OperationMs: timings[Math.ceil(timings.length * .95) - 1],
     productionAverageResponseMs: null, productionP95ResponseMs: null, tokenUsage: null, groundedness: null, duplicateRequestRate: null },
   results, liveResults };
-await fs.mkdir("artifacts/ai-quality.local", { recursive: true });
-await fs.writeFile("artifacts/ai-quality.local/report.json", JSON.stringify(report, null, 2));
+const outputDirectory = process.env.AI_QUALITY_OUTPUT_DIR || `artifacts/ai-quality.local/batch-${Date.now()}-${crypto.randomUUID()}`;
+await fs.mkdir(outputDirectory, { recursive: true });
+await fs.writeFile(`${outputDirectory}/report.json`, JSON.stringify(report, null, 2), { flag: "wx" });
 for (const item of failures) console.error(`FAIL ${item.id}: ${item.error}`);
 console.log(`Deterministic quality checks: ${report.passed}/${report.total}; live LLM responses: ${liveResults.filter(item => item.status === "response_received").length}/${liveResults.length}.`);
-console.log("Report: artifacts/ai-quality.local/report.json (fixture timings are not service response latency).");
+console.log(`Report: ${outputDirectory}/report.json (fixture timings are not service response latency).`);
 if (failures.length || liveResults.some(item => ["request_failed", "empty_response"].includes(item.status))) process.exitCode = 1;

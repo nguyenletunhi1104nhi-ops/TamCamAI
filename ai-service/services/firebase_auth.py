@@ -2,6 +2,8 @@
 
 import os
 from functools import lru_cache, partial
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+from threading import Lock
 
 import requests
 from cachecontrol import CacheControl
@@ -18,8 +20,35 @@ bearer = HTTPBearer(auto_error=False)
 
 @lru_cache(maxsize=1)
 def certificate_transport():
-    # Honour Google's certificate cache headers instead of fetching on every call.
-    return partial(GoogleRequest(session=CacheControl(requests.Session())), timeout=5)
+    return BoundedCertificateTransport()
+
+
+class BoundedCertificateTransport:
+    """One public-certificate fetch in flight, with a wall-clock caller deadline.
+
+    Socket timeouts apply to each DNS address, so they do not bound a whole
+    request on dual-stack networks. A slow fetch can finish into the HTTP cache
+    for a later retry, while callers fail closed instead of waiting indefinitely.
+    No Firebase tokens or private user data are sent through this transport.
+    """
+    def __init__(self, network_request=None, timeout_seconds=5):
+        self.network_request = network_request or partial(
+            GoogleRequest(session=CacheControl(requests.Session())), timeout=(2, 3))
+        self.timeout_seconds = timeout_seconds
+        self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="firebase-certificates")
+        self.lock, self.pending = Lock(), None
+
+    def __call__(self, url, method="GET", **kwargs):
+        if url != "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com" or method != "GET" or kwargs:
+            raise TransportError("Unsupported public certificate request")
+        with self.lock:
+            if self.pending is None or self.pending.done():
+                self.pending = self.executor.submit(self.network_request, url, method="GET")
+            pending = self.pending
+        try:
+            return pending.result(timeout=self.timeout_seconds)
+        except FutureTimeout:
+            raise TransportError("Public certificate service is temporarily unavailable") from None
 
 
 def require_firebase_user(
