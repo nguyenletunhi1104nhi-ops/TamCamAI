@@ -33,7 +33,7 @@ function citationPlugin(sources) {
 }
 function safeUrl(value) {
   if (/^#tamcam-citation-(?:S)?\d+$/.test(value)) return value;
-  try { const url = new URL(value, "https://tamcam---ai.web.app"); return ["https:", "http:", "mailto:"].includes(url.protocol) ? value : ""; } catch { return ""; }
+  try { const url = new URL(value, "https://tamcam.invalid"); return ["https:", "http:", "mailto:"].includes(url.protocol) ? value : ""; } catch { return ""; }
 }
 const EMPTY_SOURCES = Object.freeze([]);
 export const ChatMarkdown = memo(function ChatMarkdown({ content, sources = EMPTY_SOURCES, onCitation }) {

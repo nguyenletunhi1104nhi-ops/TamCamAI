@@ -1,0 +1,21 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {spawn} from 'node:child_process';
+const project='tamcam-ai-staging-20261206';
+const checkout=path.resolve('C:/Users/ADMIN/.codex/worktrees/staging-20261206/TamCamAI');
+const directory=path.resolve('artifacts/staging-deploy.local'),out=path.join(directory,'web-build');
+assert.equal(path.relative(process.cwd(),out).replaceAll('\\','/'),'artifacts/staging-deploy.local/web-build');
+const config=JSON.parse(await fs.readFile('artifacts/staging-phase12.local/web-config.json','utf8'));
+const hosting=JSON.parse(await fs.readFile('firebase.staging.json','utf8'));assert.equal(config.projectId,project);assert.equal(hosting.hosting.site,project);
+const env={...process.env,VITE_FIREBASE_CONFIG_JSON:JSON.stringify(config),VITE_API_BASE_URL:'https://tamcam-staging-api-20261206.onrender.com',VITE_AI_SERVICE_BASE_URL:'https://tamcam-staging-ai-20261206.onrender.com'};
+async function run(name,args,cwd){const child=spawn(process.execPath,args,{cwd,env,windowsHide:true,stdio:['ignore','pipe','pipe']});let output='';child.stdout.on('data',d=>output+=d);child.stderr.on('data',d=>output+=d);const code=await new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',resolve);});await fs.writeFile(path.join(directory,`${name}.log`),output);assert.equal(code,0,`${name} failed; deployment stopped`);}
+await run('build',[path.join(checkout,'node_modules/vite/bin/vite.js'),'build','--outDir',out,'--emptyOutDir'],checkout);
+const files=(await fs.readdir(path.join(out,'assets'))).filter(f=>f.endsWith('.js'));
+const text=(await Promise.all(files.map(f=>fs.readFile(path.join(out,'assets',f),'utf8')))).join('\n');
+process.loadEnvFile('ai-service/.env');assert.ok(process.env.OPENAI_API_KEY);
+const checks={stagingProject:text.includes(project),stagingNode:text.includes(new URL(env.VITE_API_BASE_URL).host),stagingAi:text.includes(new URL(env.VITE_AI_SERVICE_BASE_URL).host),productionBackend:/https:\/\/tamcamai(?:-1)?\.onrender\.com/.test(text),productionFirebase:text.includes('tamcam---ai'),privateKey:text.includes('BEGIN PRIVATE KEY'),providerKey:text.includes(process.env.OPENAI_API_KEY)};
+await fs.writeFile(path.join(directory,'bundle-check.json'),JSON.stringify(checks,null,2));
+assert.ok(checks.stagingProject&&checks.stagingNode&&checks.stagingAi&&!checks.productionBackend&&!checks.productionFirebase&&!checks.privateKey&&!checks.providerKey,'Bundle checks failed; deployment stopped');
+await run('hosting-deploy',[path.join(process.env.APPDATA,'npm/node_modules/firebase-tools/lib/bin/firebase.js'),'deploy','--only','hosting','--project',project,'--config','firebase.staging.json','--non-interactive'],process.cwd());
+console.log(JSON.stringify({status:'Hosting deployed after bundle checks',url:`https://${project}.web.app`,checks}));

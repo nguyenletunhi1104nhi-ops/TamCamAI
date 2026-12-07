@@ -6,7 +6,9 @@ import {chromium} from 'playwright-core';
 import {getAdminFirestore} from '../server/utils/serverFirebase.js';
 const project=process.env.FIREBASE_PROJECT_ID,uid=process.env.FIREBASE_TEST_UID;
 assert.equal(project,'tamcam-ai-staging-20261206');assert.ok(uid&&process.env.FIREBASE_TEST_EMAIL?.startsWith('tamcam.integration.'));
-const base=process.env.INTEGRATION_WEB_URL;assert.equal(new URL(base).hostname,'127.0.0.1');
+const base=process.env.INTEGRATION_WEB_URL;
+if(process.env.PHASE12_PUBLIC_STAGING==='1')assert.equal(base,'https://tamcam-ai-staging-20261206.web.app');
+else assert.equal(new URL(base).hostname,'127.0.0.1');
 const db=getAdminFirestore(),marker=`P12UI-${randomUUID().slice(0,8)}`;
 const out=`artifacts/staging-phase12.local/browser-${Date.now()}`;await fs.mkdir(out,{recursive:true});
 const report={project,scope:'Real isolated staging browser/API/Firestore; no mocked services',steps:[],networkViolations:[]};
@@ -14,9 +16,10 @@ const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_EXECU
 const context=await browser.newContext({viewport:{width:1440,height:1000},timezoneId:'Asia/Ho_Chi_Minh'}),page=await context.newPage();
 report.browserErrors=[];
 report.apiTimings=[];report.requestFailures=[];report.consoleErrors=[];const startedAt=Date.now();
-page.on('request',request=>{const url=new URL(request.url());if(url.hostname==='127.0.0.1'&&request.method()==='POST')report.apiTimings.push({event:'request',endpoint:url.pathname,port:url.port,elapsedMs:Date.now()-startedAt});});
-page.on('response',response=>{const url=new URL(response.url());if(url.hostname==='127.0.0.1'&&(url.pathname==='/chat'||url.pathname.startsWith('/api/')))report.apiTimings.push({event:'response',method:response.request().method(),endpoint:url.pathname,port:url.port,status:response.status(),elapsedMs:Date.now()-startedAt});});
-page.on('requestfailed',request=>{const url=new URL(request.url());if(url.hostname==='127.0.0.1')report.requestFailures.push({endpoint:url.pathname,port:url.port,error:request.failure()?.errorText});});
+const serviceHosts=new Set(['127.0.0.1',new URL(base).hostname,new URL(process.env.PHASE12_AI_URL).hostname,new URL(process.env.PHASE12_NODE_URL).hostname]);
+page.on('request',request=>{const url=new URL(request.url());if(serviceHosts.has(url.hostname)&&request.method()==='POST')report.apiTimings.push({event:'request',endpoint:url.pathname,port:url.port,elapsedMs:Date.now()-startedAt});});
+page.on('response',response=>{const url=new URL(response.url());if(serviceHosts.has(url.hostname)&&(url.pathname==='/chat'||url.pathname.startsWith('/api/')))report.apiTimings.push({event:'response',method:response.request().method(),endpoint:url.pathname,port:url.port,status:response.status(),elapsedMs:Date.now()-startedAt});});
+page.on('requestfailed',request=>{const url=new URL(request.url());if(serviceHosts.has(url.hostname))report.requestFailures.push({endpoint:url.pathname,port:url.port,error:request.failure()?.errorText});});
 page.on('console',message=>{if(message.type()==='error')report.consoleErrors.push(message.text().replace(/sk-[A-Za-z0-9_-]+/g,'[redacted]').slice(0,350));});
 page.on('pageerror',error=>report.browserErrors.push(error.message.replace(/sk-[A-Za-z0-9_-]+/g,'[redacted]').slice(0,400)));
 page.setDefaultTimeout(45000);page.setDefaultNavigationTimeout(30000);
@@ -37,8 +40,11 @@ try{
  await page.getByRole('button',{name:'Đăng nhập',exact:true}).click();await page.waitForURL(/\/(welcome|dashboard)$/);
  if(new URL(page.url()).pathname==='/welcome')await page.getByRole('slider',{name:'Kéo sang phải để bắt đầu',exact:true}).press('Enter');
  await page.waitForURL('**/dashboard');assert.equal((await tasks()).length,0);pass('Actual staging login and empty task data');
- report.aiConnectivity={node:(await fetch(process.env.PHASE12_AI_URL+'/',{signal:AbortSignal.timeout(5000)})).status};
- report.aiConnectivity.browser=await page.evaluate(async url=>{try{const response=await fetch(url+'/',{signal:AbortSignal.timeout(5000)});await response.text();return response.status;}catch(error){return error.name;}},process.env.PHASE12_AI_URL);
+ report.currentStep='Backend connectivity readiness before opening Chat';
+ const connectivityTimeout=process.env.PHASE12_PUBLIC_STAGING==='1'?60000:5000;
+ const readiness=await fetch(process.env.PHASE12_AI_URL+'/',{signal:AbortSignal.timeout(connectivityTimeout)});await readiness.text();
+ report.aiConnectivity={node:readiness.status};
+ report.aiConnectivity.browser=await page.evaluate(async({url,timeout})=>{try{const response=await fetch(url+'/',{signal:AbortSignal.timeout(timeout)});await response.text();return response.status;}catch(error){return error.name;}},{url:process.env.PHASE12_AI_URL,timeout:connectivityTimeout});
  assert.equal(report.aiConnectivity.browser,200,'Browser must reach the actual FastAPI instance before paid QA');
  await page.goto(`${base}/chat`);await page.getByRole('textbox',{name:'Soạn tin nhắn'}).waitFor();
  await page.getByRole('textbox',{name:'Soạn tin nhắn'}).fill('Theo tài liệu');
@@ -55,6 +61,7 @@ try{
  await send('Theo tài liệu, hạn nộp báo cáo cuối kỳ là ngày nào?');
  const result=await(await qa).json();assert.match(result.answer||result.reply,/15\/12\/2026/);
  assert.ok(result.sources?.length);assert.equal(result.metadata.provider,'openai');
+ assert.match(result.metadata.model,/^gpt-4o(?:-|$)/);report.modelEvidence={provider:result.metadata.provider,model:result.metadata.model,llmCalled:result.metadata.llmCalled};
  assert.equal(result.metadata.llmCalled,true);pass('Browser question retrieves real ingested document and calls GPT-4o');
  const preview=page.waitForResponse(response=>response.url().endsWith('/api/documents/source')&&response.request().method()==='POST');
  await page.getByRole('button',{name:/\[S1\].*\.txt/}).last().click();
@@ -76,7 +83,7 @@ try{
  for(const route of ['dashboard','tasks','calendar']){
   await page.goto(`${base}/${route}`);
   if(route==='dashboard'){
-    const card=page.locator('.dashboard-stat').filter({has:page.getByText('Tổng công việc',{exact:true})});
+    const card=page.locator('.dashboard-stat').filter({has:page.getByText(/^(Tổng công việc|Tổng task)$/)});
     await card.getByRole('heading',{name:'1',exact:true}).waitFor();
   }else {await page.getByText(marker,{exact:true}).first().waitFor({state:'attached'});}
   pass(`Actual ${route} reflects created task`);
@@ -95,7 +102,7 @@ try{
  pass('AI Chat shared business query agrees with completed task and statistics');
  await page.screenshot({path:path.join(out,'final.png'),fullPage:true});
  assert.deepEqual(report.networkViolations,[]);report.status='Passed within executed scope';
-}catch(error){report.status='Failed';report.errorType=error.name;process.exitCode=1;
+}catch(error){report.status='Failed';report.errorType=error.name;report.errorMessage=error.message.replace(/sk-[A-Za-z0-9_-]+/g,'[redacted]').slice(0,500);report.pageUrl=page.url();process.exitCode=1;
  await fs.writeFile(path.join(out,'visible-text.txt'),(await page.locator('body').innerText()).slice(-12000));
  await page.screenshot({path:path.join(out,'failure.png'),fullPage:true});
 }finally{await browser.close();await fs.writeFile(path.join(out,'report.json'),JSON.stringify(report,null,2));console.log(JSON.stringify({status:report.status,steps:report.steps,output:out}));}
