@@ -746,7 +746,11 @@ function Chat() {
           let stored;
           try { stored = localStorage.getItem(`tamcam_chat_active_${uid}`); } catch { /* Use the newest available conversation. */ }
           const selected = items.find(item => item.id === activeConversationRef.current) || items.find(item => item.id === stored) || items[0];
-          if (selected) { setActiveConversationId(selected.id); setMessages(selected.messages?.length ? selected.messages : defaultMessages); setMessage(conversationDraftsRef.current.get(selected.id) || ""); }
+          if (selected) {
+            const typedWhileLoading = messageRef.current;
+            setActiveConversationId(selected.id); setMessages(selected.messages?.length ? selected.messages : defaultMessages);
+            setMessage(typedWhileLoading || conversationDraftsRef.current.get(selected.id) || "");
+          }
         };
 
         if (conversationData.length === 0) {
