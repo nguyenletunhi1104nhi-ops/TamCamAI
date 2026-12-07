@@ -19,7 +19,7 @@ try{
   PHASE12_TEST_UID:users[0].user.uid,PHASE12_ID_TOKEN:await users[0].user.getIdToken(),PHASE12_OTHER_TEST_UID:users[1].user.uid,PHASE12_OTHER_ID_TOKEN:await users[1].user.getIdToken(),PHASE12_RETAIN_TEST_DOCUMENTS:'1',
   FIREBASE_TEST_UID:users[0].user.uid,FIREBASE_TEST_EMAIL:users[0].email,FIREBASE_TEST_PASSWORD:users[0].password,INTEGRATION_WEB_URL:'https://tamcam-ai-staging-20261206.web.app',PHASE12_PUBLIC_STAGING:'1'};
  if(!process.argv.includes('--browser-only'))await run('scripts/phase12-staging.mjs',env,['--run']);
- await run('scripts/phase12-staging-browser.mjs',env);report.status='Passed within executed public staging scope';
+ await run(process.argv.includes('--calendar-notes')?'scripts/calendar-note-staging-browser.mjs':'scripts/phase12-staging-browser.mjs',env);report.status='Passed within executed public staging scope';
 }catch(error){report.status='Failed';report.errorType=error.name;process.exitCode=1;}
 finally{
  for(const {user}of users){try{for(const name of ['documentVectors','documents','tasks','calendarEvents','aiActionExecutions','aiActionLogs','chatConversations','chatFeedback']){const records=await db.collection(name).where('userId','==',user.uid).get();for(const record of records.docs)await record.ref.delete();}await deleteUser(user);report.cleanup.push({status:'Passed'});}catch{report.cleanup.push({status:'Failed'});process.exitCode=1;}}

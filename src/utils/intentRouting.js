@@ -1,8 +1,9 @@
 import policy from "../../ai-service/shared/routing-policy.json" with { type: "json" };
 
 export const routingText = value => String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-  .replace(/đ/g, "d").toLowerCase().replace(/[^a-z0-9:\-/\s]+/g, " ").replace(/\s+/g, " ").trim();
+  .replace(/[đĐ]/g, "d").toLowerCase().replace(/[^a-z0-9:\-/\s]+/g, " ").replace(/\s+/g, " ").trim();
 export const routingSignal = (name, text) => new RegExp(policy[name]).test(text);
+export const isCalendarNoteRequest = message => !/[?？"“”`]/.test(String(message)) && routingSignal('calendarNote', routingText(message));
 export const isContextualFollowup = message => {
   const text = routingText(message);
   return routingSignal("followup", text) || routingSignal("reference", text);
@@ -11,7 +12,7 @@ export const isSingleTaskRequest = message => new RegExp(policy.prefix +
   "(?:tao|them|create|add)\\s+(?:dung\\s+)?(?:(?:mot|1|a)\\s+)?(?:cong viec|task|nhiem vu)\\s+").test(routingText(message));
 export function reasoningGate(message) {
   const text = routingText(message);
-  const write = new RegExp(policy.prefix + policy.write).test(text) || routingSignal("mixedWrite", text);
+  const write = isCalendarNoteRequest(message) || new RegExp(policy.prefix + policy.write).test(text) || routingSignal("mixedWrite", text);
   if (write) return routingSignal("reasoning", text) || routingSignal("reference", text) || routingSignal("multipleItems", text);
   const planning = new RegExp(policy.prefix + policy.planning).test(text);
   if (planning && !routingSignal("reasoning", text)) return false;

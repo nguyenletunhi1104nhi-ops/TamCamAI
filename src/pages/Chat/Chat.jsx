@@ -1,4 +1,4 @@
-import { documentQuery, documentRetrievalQuery, isSingleTaskRequest } from "../../utils/intentRouting.js";
+import { documentQuery, documentRetrievalQuery, isSingleTaskRequest, isCalendarNoteRequest } from "../../utils/intentRouting.js";
 import { useEffect, useRef, useState } from "react";
 import "./Chat.css";
 import { ConversationManager } from "./components/ConversationManager.jsx";
@@ -7038,7 +7038,7 @@ function Chat() {
     if (!canAccept()) return;
     const singleTaskRequest = isSingleTaskRequest(cleanMessage);
     const bypassLocalActions = requiresAiReasoning(cleanMessage) || requestsFalseWriteClaim(cleanMessage)
-      || singleTaskRequest || shouldAnswerDocumentQuestion(cleanMessage, request.history);
+      || singleTaskRequest || isCalendarNoteRequest(cleanMessage) || shouldAnswerDocumentQuestion(cleanMessage, request.history);
     const calendarAgentReply = bypassLocalActions ? null : createCalendarAgentReply(cleanMessage);
 
     if (calendarAgentReply) {

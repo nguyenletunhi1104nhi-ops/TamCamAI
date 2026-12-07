@@ -227,6 +227,19 @@ try {
 
   const proposalCards = () => renderer.root.findAll(node => node.type?.name === "ActionProposalCard");
   const answerWith = async payload => { await act(async () => { calls.at(-1).resolve(new Response(JSON.stringify({ reply: "Đề xuất để bạn duyệt.", ...payload }), { status: 200, headers: { "Content-Type": "application/json" } })); await tick(); }); };
+  for (const message of ['Mai 9h sáng tôi có lịch thi bạn note lại cho tôi', 'chiều nay 5h tôi có lịch kiểm tra']) {
+    await mount(); await send(message);
+    assert.equal(calls.length, 1, 'Calendar statements must bypass the legacy local task generator');
+    assert.equal(actionCalls.length, 0);
+    await answerWith({ reply: 'Bạn cho mình giờ kết thúc hoặc thời lượng nhé. Mình chưa tạo lịch.', requiresClarification: true });
+    assert.equal(proposalCards().length, 0);
+    await send('1 tiếng'); assert.equal(calls.length, 2);
+    await answerWith({ calendarDrafts: [{title:'Thi',startDate:'2026-12-08',endDate:'2026-12-08',startTime:'09:00',endTime:'10:00',timezone:'Asia/Ho_Chi_Minh',allDay:false}], suggestedTasks:[], requiresConfirmation:true });
+    assert.equal(proposalCards().length, 1); assert.equal(proposalCards()[0].props.proposal.actionType, 'createCalendarEvent');
+    assert.equal(actionCalls.length, 0, 'A note is only a proposal before explicit confirmation');
+    await unmount();
+  }
+  console.log('PASS actual Chat calendar-note declarations call the backend, clarify missing duration and render one confirmation-only calendar proposal');
   await mount(); await send("Plan my reading");
   await answerWith({ suggestedTasks: [{ title: "Đọc sách", description: "Chương một", priority: "Cao", checklist: [{ title: "Đọc", completed: false }] }] });
   assert.equal(actionCalls.length, 0); assert.equal(proposalCards().length, 1);

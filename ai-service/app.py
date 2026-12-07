@@ -22,6 +22,7 @@ from ai.response_metadata import CALLS, observe_generation, generate_with_trace,
 from time import perf_counter
 from uuid import uuid4
 from ai.calendar_draft import parse_explicit_calendar_slot
+from ai.calendar_note import parse_calendar_note
 from ai.skill_catalog import (
     annotate_response_with_skills,
     get_skill_catalog,
@@ -3810,7 +3811,8 @@ SMART CHAT MODE:
   1. Trả lời/chỉ giải thích.
   2. Đề xuất task nháp.
   3. Cần xác nhận trước khi tạo/sửa/xóa.
-- Khi thiếu thông tin quan trọng, hỏi lại 1 câu ngắn, hoặc đưa lịch/giả định hợp lý rồi hỏi người dùng có muốn giữ hay chỉnh.
+- TamCam có thể chuẩn bị đề xuất lịch để người dùng xác nhận; đừng trả lời rằng không thể hỗ trợ ghi lịch chỉ vì chưa được quyền ghi database trong request chat.
+- Nếu lịch thiếu giờ kết thúc/thời lượng, hỏi lại một câu ngắn. Không tự gán 09:00, 90 phút hoặc nhắc trước 30 phút khi người dùng chưa cung cấp.
 - Viết gọn nhưng đủ ý. Ưu tiên đoạn ngắn, bullet/checklist khi câu trả lời dài.
 - Được dùng Markdown nhẹ trong trường "answer": tiêu đề ngắn, bullet "-", số thứ tự, checklist "[ ]".
 
@@ -4782,7 +4784,7 @@ def chat(request: ChatRequest, http_request: Request, user: dict = Depends(requi
             metrics["evidenceVerificationMs"] = round((perf_counter() - retrieval_started) * 1000, 3)
             result = handle_chat(request, user)
             record_context(request)
-            result = guard_document_actions(result, request.message, bool(request.relevantContext), read_only=not allow_document_actions(request.message))
+            result = guard_document_actions(result, request.message, bool(request.relevantContext), read_only=not allow_document_actions(request.message, request.history), history=request.history)
             result = finalize_response(result, calls=calls, conversation_id=request.conversationId, request_id=request_id, started=started)
             result["metadata"]["performance"] = metrics
             return result
@@ -4796,6 +4798,16 @@ def handle_chat(request: ChatRequest, user: dict):
         raise HTTPException(status_code=403, detail="userId does not match the authenticated user.")
     request.userId = user["uid"]
     bound_chat_request(request, user["uid"])
+    calendar_note = parse_calendar_note(request.message, request.history, (request.contextBundle or {}).get('timezone', 'Asia/Ho_Chi_Minh'))
+    if calendar_note:
+        if calendar_note.get('question'):
+            return {'success': True, 'intent': 'CLARIFY', 'answer': calendar_note['question'],
+                    'requiresClarification': True, 'requiresConfirmation': False, 'suggestedTasks': [], 'calendarDrafts': []}
+        event = calendar_note['event']
+        return with_origin({'success': True, 'intent': 'CREATE_CALENDAR_DRAFT', 'requiresConfirmation': True,
+                'status': 'pending_confirmation', 'suggestedTasks': [], 'calendarDrafts': [event],
+                'answer': f"Mình đã chuẩn bị lịch nháp “{event['title']}” ngày {event['startDate']}, {event['startTime']}–{event['endTime']}. Bạn xem và xác nhận để lưu nhé. Chưa đặt nhắc nhở và chưa kiểm tra xung đột lịch.",
+                'metadata': {'provider': 'local-guard', 'model': 'literal-calendar-note'}}, 'local_rule', actions=[{'type': 'CREATE_CALENDAR_EVENT', 'status': 'proposed'}])
     business_query = (request.contextBundle or {}).get("businessQuery")
     if business_query:
         return {"success": True, "intent": business_query["intent"], "answer": business_query["answer"], "reply": business_query["answer"],

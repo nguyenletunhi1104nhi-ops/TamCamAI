@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
 const project='tamcam-ai-staging-20261206';
-const checkout=path.resolve('C:/Users/ADMIN/.codex/worktrees/staging-20261206/TamCamAI');
+const checkout=path.resolve(process.env.STAGING_CHECKOUT||'C:/Users/ADMIN/.codex/worktrees/staging-20261206/TamCamAI');
 const directory=path.resolve('artifacts/staging-deploy.local'),out=path.join(directory,'web-build');
 assert.equal(path.relative(process.cwd(),out).replaceAll('\\','/'),'artifacts/staging-deploy.local/web-build');
 const config=JSON.parse(await fs.readFile('artifacts/staging-phase12.local/web-config.json','utf8'));

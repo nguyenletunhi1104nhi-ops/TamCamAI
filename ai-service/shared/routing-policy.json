@@ -1,5 +1,6 @@
 {
-  "version": "phase12-1",
+  "version": "phase12-2-calendar-note",
+  "calendarNote": "^(?!(?:dung|huy|neu|gia su|giai thich|doc|tom tat|theo|trong|co phai)\\b)(?!.*\\b(?:dung|khong) (?:ghi|luu|note|tao|them)\\b)(?!.*\\blich (?:gi|nao)\\b)(?!.*\\b(?:khong|chua)$)(?!.*\\b(?:hom qua|moi ngay|hang ngay|moi tuan|hang tuan)\\b)(?=.*\\b(?:hom nay|chieu nay|sang nay|toi nay|mai|ngay kia|\\d{4}-\\d{2}-\\d{2}|\\d{1,2}/\\d{1,2}/\\d{4})\\b)(?=.*\\b\\d{1,2}(?:h\\d{0,2}|:\\d{2}|\\s+gio)\\b).*\\b(?:toi|minh|tui|to)\\s+(?:se\\s+)?co\\s+lich\\b",
   "description": "Observable linguistic signals, not confidence probabilities or fixed answers. Shared browser/server gates.",
   "prefix": "^(?:(?:ban|hay|giup|toi|minh|muon|can|lam on|vui long|please|can you|could you|help me|i want to)\\s+)*",
   "write": "(?:tao|them|sua|cap nhat|xoa|danh dau|hoan thanh|mo lai|doi|doi han|dich|create|add|update|delete|complete|reopen|nhac|remind)\\b",

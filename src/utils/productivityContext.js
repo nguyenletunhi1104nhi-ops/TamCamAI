@@ -1,7 +1,7 @@
 import { completionDateKey, getTaskStatus, isTaskActive, isTaskCancelled, localDateKey,
   rankActiveTasks, summarizeTasks, taskDateKey, taskOccursOn } from "./taskState.js";
 import { dailySchedule } from "./dailySchedule.js";
-import { reasoningGate, selectConversationHistory, documentQuery } from "./intentRouting.js";
+import { reasoningGate, selectConversationHistory, documentQuery, isCalendarNoteRequest } from "./intentRouting.js";
 
 export const CONTEXT_LIMITS = Object.freeze({ tasks: 12, events: 12, documents: 3, evidence: 6,
   history: 6, memories: 6, bytes: 18000 });
@@ -27,6 +27,7 @@ export function queryDateRange(message, today) {
   return { start: day, end: day };
 }
 export function productivityIntent(message) {
+  if (isCalendarNoteRequest(message)) return "";
   const text = normalizeQuery(message);
   if (requiresAiReasoning(message)) return "";
   // Never intercept edits, planning, document questions or generic domain questions.

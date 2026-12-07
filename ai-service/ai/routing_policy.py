@@ -10,11 +10,15 @@ def signal(name, text):
     return bool(re.search(POLICY[name], text))
 
 
+def is_calendar_note(message):
+    return not re.search(r'[?？"“”`]', str(message)) and signal('calendarNote', normalize_text(message))
+
+
 def explicit_write_request(message):
     # Discussing a quoted command does not authorize that command.
     current_instruction = re.sub(r'"[^"\n]*"|“[^”\n]*”|`[^`\n]*`|\x27[^\x27\n]*\x27', ' ', str(message))
     text = normalize_text(current_instruction)
-    return bool(re.search(POLICY['prefix'] + POLICY['write'], text) or signal('mixedWrite', text))
+    return bool(is_calendar_note(message) or re.search(POLICY['prefix'] + POLICY['write'], text) or signal('mixedWrite', text))
 
 
 def route_request(message, history=None, has_evidence=False):

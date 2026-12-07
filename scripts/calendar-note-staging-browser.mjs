@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import {chromium} from 'playwright-core';
+import {getAdminFirestore} from '../server/utils/serverFirebase.js';
+import {localDateKey} from '../src/utils/taskState.js';
+import {shiftDate} from '../src/utils/productivityContext.js';
+assert.equal(process.env.FIREBASE_PROJECT_ID,'tamcam-ai-staging-20261206');
+assert.equal(process.env.INTEGRATION_WEB_URL,'https://tamcam-ai-staging-20261206.web.app');
+assert.ok(process.env.FIREBASE_TEST_EMAIL.startsWith('tamcam.integration.'));
+const db=getAdminFirestore(),uid=process.env.FIREBASE_TEST_UID,base=process.env.INTEGRATION_WEB_URL;
+const directory=`artifacts/staging-deploy.local/calendar-note-${Date.now()}`;await fs.mkdir(directory,{recursive:true});
+const report={scope:'Public staging, actual Chat/Calendar/Firestore, no mocked requests',checks:[]};
+const browser=await chromium.launch({executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
+const context=await browser.newContext({viewport:{width:1440,height:1000},timezoneId:'Asia/Ho_Chi_Minh'}),page=await context.newPage();page.setDefaultTimeout(45000);
+const records=async name=>(await db.collection(name).where('userId','==',uid).get()).docs.map(doc=>({id:doc.id,...doc.data()}));
+const pass=name=>report.checks.push({name,status:'Passed'});
+async function send(message){const response=page.waitForResponse(r=>r.url()===process.env.PHASE12_AI_URL+'/chat'&&r.request().method()==='POST',{timeout:90000});await page.getByRole('textbox',{name:'Soạn tin nhắn'}).fill(message);await page.getByRole('button',{name:'Gửi tin nhắn',exact:true}).click();const r=await response;assert.equal(r.status(),200);return r.json();}
+try{
+ await page.goto(base+'/login');await page.getByPlaceholder('Nhập email').fill(process.env.FIREBASE_TEST_EMAIL);await page.getByPlaceholder('Nhập mật khẩu').fill(process.env.FIREBASE_TEST_PASSWORD);await page.getByRole('button',{name:'Đăng nhập',exact:true}).click();await page.waitForURL(/\/(welcome|dashboard)$/);
+ if(new URL(page.url()).pathname==='/welcome')await page.getByRole('slider',{name:'Kéo sang phải để bắt đầu',exact:true}).press('Enter');await page.waitForURL('**/dashboard');await page.goto(base+'/chat');await page.getByRole('textbox',{name:'Soạn tin nhắn'}).waitFor();
+ const today=localDateKey(new Date(),'Asia/Ho_Chi_Minh'),tomorrow=shiftDate(today,1);
+ const first=await send('Mai 9h sáng tôi có lịch thi bạn note lại cho tôi');assert.equal(first.requiresClarification,true);assert.match(first.answer,/09:00/);assert.ok(first.answer.includes(tomorrow));assert.equal(first.calendarDrafts.length,0);assert.equal((await records('calendarEvents')).length,0);assert.equal((await records('tasks')).length,0);pass('Screenshot first sentence clarifies correct tomorrow 09:00 without automatic writes');
+ const proposal=await send('1 tiếng');assert.equal(proposal.metadata.processingMode,'local_rule');assert.equal(proposal.metadata.llmCalled,false);assert.equal(proposal.suggestedTasks.length,0);assert.equal(proposal.calendarDrafts.length,1);const event=proposal.calendarDrafts[0];assert.deepEqual([event.title,event.startDate,event.startTime,event.endTime],['Thi',tomorrow,'09:00','10:00']);assert.equal((await records('calendarEvents')).length,0);pass('Duration follow-up yields one clean confirmation-only calendar proposal, no fabricated reminder or duplicate task');
+ const card=page.getByRole('article',{name:'Đề xuất: Tạo sự kiện lịch',exact:true}).last();await card.waitFor();const executed=page.waitForResponse(r=>r.url()===process.env.PHASE12_NODE_URL+'/api/ai-actions/execute'&&r.request().method()==='POST');await card.getByRole('button',{name:'Xác nhận',exact:true}).evaluate(button=>{button.click();button.click();});assert.equal((await(await executed).json()).verified,true);await card.getByText('Đã xác minh',{exact:true}).waitFor();const saved=await records('calendarEvents');assert.equal(saved.length,1);assert.deepEqual([saved[0].title,saved[0].startDate,saved[0].startTime,saved[0].endTime],['Thi',tomorrow,'09:00','10:00']);assert.equal((await records('tasks')).length,0);pass('Double confirmation persists exactly one correct calendar event and zero duplicate tasks');
+ const second=await send('chiều nay 5h tôi có lịch kiểm tra');assert.equal(second.requiresClarification,true);assert.ok(second.answer.includes(today));assert.match(second.answer,/17:00/);assert.match(second.answer,/Kiểm tra/);assert.doesNotMatch(second.answer,/không thể kiểm tra lịch/);pass('Screenshot second sentence is understood as today 17:00, not an unsupported calendar query');
+ const secondDraft=await send('đến 6h');assert.deepEqual([secondDraft.calendarDrafts[0].title,secondDraft.calendarDrafts[0].startDate,secondDraft.calendarDrafts[0].startTime,secondDraft.calendarDrafts[0].endTime],['Kiểm tra',today,'17:00','18:00']);await page.getByRole('article',{name:'Đề xuất: Tạo sự kiện lịch',exact:true}).last().getByRole('button',{name:'Từ chối',exact:true}).click();assert.equal((await records('calendarEvents')).length,1);pass('New note replaces prior context, resolves afternoon end correctly, and rejection writes nothing');
+ await page.goto(base+'/calendar');await page.getByText('Thi',{exact:true}).first().waitFor({state:'attached'});pass('Real Calendar displays the confirmed event');
+ await page.goto(base+'/chat');await page.getByRole('textbox',{name:'Soạn tin nhắn'}).waitFor();await page.getByRole('textbox',{name:'Soạn tin nhắn'}).fill('Ngày mai tôi có lịch gì?');await page.getByRole('button',{name:'Gửi tin nhắn',exact:true}).click();await page.getByText(new RegExp('Ngày '+tomorrow+' bạn có 1 mục')).last().waitFor();pass('Calendar lookup reads the confirmed event with the shared business handler');
+ await page.screenshot({path:`${directory}/passed.png`,fullPage:true});report.status='Passed';
+}catch(error){report.status='Failed';report.error=error.message.slice(0,600);process.exitCode=1;await page.screenshot({path:`${directory}/failure.png`,fullPage:true}).catch(()=>{});await fs.writeFile(`${directory}/visible.txt`,(await page.locator('body').innerText()).slice(-6000));}
+finally{await browser.close();await fs.writeFile(`${directory}/report.json`,JSON.stringify(report,null,2));console.log(JSON.stringify({...report,output:directory}));}

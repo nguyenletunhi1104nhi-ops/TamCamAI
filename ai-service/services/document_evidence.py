@@ -11,6 +11,7 @@ import requests
 from fastapi import HTTPException
 from ai.operational_metrics import record_read
 from ai.routing_policy import explicit_write_request, route_request
+from ai.calendar_note import note_followup
 
 
 def decode_value(value):
@@ -92,13 +93,13 @@ def verify_document_evidence(request, user_id, bearer, loader=None):
         request.retrievalStatus = {"retrievalMode": "unavailable", "evidenceSufficient": False}
 
 
-def allow_document_actions(message):
+def allow_document_actions(message, history=None):
     # Action authority must come from the current user's request, never retrieved text/history.
-    return explicit_write_request(message) or route_request(message)['route'] == 'planning'
+    return explicit_write_request(message) or route_request(message)['route'] == 'planning' or bool(note_followup(message, history))
 
 
-def guard_document_actions(result, message, has_evidence, read_only=False):
-    if (has_evidence or read_only) and not allow_document_actions(message):
+def guard_document_actions(result, message, has_evidence, read_only=False, history=None):
+    if (has_evidence or read_only) and not allow_document_actions(message, history):
         for key in ("task", "taskId", "updatedFields", "calendarPlan", "actionPlan", "mutationProposal"):
             result.pop(key, None)
         for key in ("suggestedTasks", "suggestedActions", "structuredActions", "calendarDrafts", "memoryCandidates"):
