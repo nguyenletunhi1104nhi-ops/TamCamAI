@@ -99,7 +99,7 @@ export function ChatMessages({
                 leading-7
                 ${
                   item.role === "user"
-                    ? "rounded-xl bg-pink-500 px-4 py-3 text-white"
+                    ? "rounded-xl bg-gray-100 px-4 py-3 text-gray-800"
                     : "text-gray-700"
                 }
               `}

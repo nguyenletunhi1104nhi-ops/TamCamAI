@@ -56,12 +56,14 @@ function createFakeFirestore() {
     };
   }
 
-  function collectionRef(parts, filters = []) {
+  function collectionRef(parts, filters = [], maximum = Infinity, after = '') {
     return {
       doc: (id) => docRef([...parts, id]),
       collection: (name) => collectionRef([...parts, name]),
       where: (field, operator, value) =>
-        collectionRef([...parts], [...filters, { field, operator, value }]),
+        collectionRef([...parts], [...filters, { field, operator, value }], maximum, after),
+      limit: count => collectionRef(parts, filters, count, after),
+      startAfter: snapshot => collectionRef(parts, filters, maximum, snapshot.id),
       get: async () => {
         const prefix = `${keyFor(parts)}/`;
         const docs = [...store.entries()]
@@ -73,7 +75,7 @@ function createFakeFirestore() {
               if (filter.operator !== "==") return true;
               return snapshot.data()?.[filter.field] === filter.value;
             })
-          );
+          ).sort((a, b) => a.id.localeCompare(b.id)).filter(doc => !after || doc.id > after).slice(0, maximum);
 
         return {
           empty: docs.length === 0,

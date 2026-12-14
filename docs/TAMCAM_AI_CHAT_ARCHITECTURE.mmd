@@ -1,0 +1,37 @@
+flowchart TD
+  U[User input] --> F[Chat.jsx: history + Firebase ID token]
+  F --> M[Node memory rules + Firestore memories]
+  M --> MG{Handled?}
+  MG -- Yes --> UI[Response processing and UI]
+  MG -- No or error --> LG{Frontend calendar or immediate local rule?}
+  LG -- Yes --> LR[Local answer or drafts]
+  LR --> UI
+  LG -- No --> C[Node context: tasks, calendar, profile, memories]
+  C --> D[Node document search if documents loaded]
+  D --> E[Embedding + vector retrieval or lexical fallback]
+  E --> P[Browser combines server and local evidence]
+  P --> A[FastAPI /chat: Firebase auth + UID check]
+  A --> G{Guard, orchestrator or legacy rule handles?}
+  G -- Yes --> H[Deterministic answers and draft plans]
+  G -- No --> L[LLM routing: OpenAI GPT-4o]
+  L -- Failure and configured --> Q[Groq fallback]
+  L -- Success --> V[Parse JSON and validate critical facts]
+  Q -- Success --> V
+  Q -- Failure --> LF[Local document or guidance fallback]
+  L -- No available provider --> LF
+  V --> VG{Grounded?}
+  VG -- Yes --> B[Response with metadata and proposals]
+  VG -- No --> FIX[One repair call; then local answer if still unsupported]
+  FIX --> B
+  H --> B
+  LF --> B
+  B --> PP[Normalize; weak answer may be replaced locally]
+  PP --> UI
+  P -. Timeout or API error .-> FB[Frontend local fallback]
+  FB --> UI
+  UI --> REV[Review and user confirmation]
+  REV --> EX[Node executor: auth, ownership, schema, confirmation hash, idempotency]
+  EX --> DB[(Firestore tasks and calendarEvents)]
+  DB --> VERIFY[Readback and audit records]
+  VERIFY --> UI
+  FB -. Some mutations use confirmed=true .-> EX

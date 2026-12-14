@@ -1,3 +1,4 @@
+import { uiLabel } from "../../utils/uiLabels";
 import { useId } from "react";
 
 function FormSelect({ label, icon, value, onChange, options }) {
@@ -17,7 +18,7 @@ function FormSelect({ label, icon, value, onChange, options }) {
           className="w-full outline-none bg-white text-gray-700"
         >
           {options.map((item) => (
-            <option key={item}>{item}</option>
+            <option key={item.value || item} value={item.value || item}>{uiLabel(item.label || item)}</option>
           ))}
         </select>
       </div>

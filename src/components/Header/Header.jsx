@@ -56,7 +56,7 @@ function buildNotificationItems(tasks, currentTime) {
       id: `reminder-${task.id}`,
       type: "reminder",
       icon: Bell,
-      title: task.title || "Task sắp đến giờ",
+      title: task.title || "Công việc sắp đến giờ",
       message: `Sắp đến giờ lúc ${task.startTime || "trong ngày"}`,
       meta: getEffectiveTaskDate(task, currentTime),
       path: `/task/${task.id}`,
@@ -66,8 +66,8 @@ function buildNotificationItems(tasks, currentTime) {
       type: "conflict",
       icon: AlertTriangle,
       title: "Có lịch bị trùng",
-      message: `${conflict.first.title || "Task 1"} trùng với ${
-        conflict.second.title || "Task 2"
+      message: `${conflict.first.title || "Công việc 1"} trùng với ${
+        conflict.second.title || "Công việc 2"
       }`,
       meta: `${conflict.first.effectiveDate} • ${
         conflict.first.startTime || "--:--"
@@ -78,7 +78,7 @@ function buildNotificationItems(tasks, currentTime) {
       id: `unscheduled-${task.id}`,
       type: "unscheduled",
       icon: ListTodo,
-      title: task.title || "Task chưa có lịch",
+      title: task.title || "Công việc chưa có lịch",
       message: "Chưa có ngày/giờ, cần xếp lịch để không bị bỏ sót.",
       meta: task.priority || "Chưa xếp lịch",
       path: `/task/${task.id}`,
@@ -131,13 +131,13 @@ function Header({ onToggleMenu, menuOpen = false }) {
 
   useEffect(() => {
     setTasks([]);
-    if (!user) return;
+    if (!user || location.pathname.startsWith("/workspaces")) return;
     return onSnapshot(
       query(collection(db, "tasks"), where("userId", "==", user.uid)),
       (snapshot) => setTasks(snapshot.docs.map((item) => ({ ...item.data(), id: item.id }))),
       () => setTasks([])
     );
-  }, [user]);
+  }, [user, location.pathname]);
 
   const pageTitleMap = {
     "/": "Tổng quan",
@@ -153,7 +153,7 @@ function Header({ onToggleMenu, menuOpen = false }) {
     "/create-task": "Tạo công việc",
   };
 
-  const pageTitle = pageTitleMap[location.pathname] || (location.pathname.startsWith("/task/")
+  const pageTitle = location.pathname.startsWith("/workspaces") ? "Nhóm học tập" : pageTitleMap[location.pathname] || (location.pathname.startsWith("/task/")
     ? location.pathname.endsWith("/edit") ? "Chỉnh sửa công việc" : "Chi tiết công việc"
     : location.pathname.includes("analysis") ? "Phân tích tài liệu" : "TamCam AI");
 
@@ -175,7 +175,7 @@ function Header({ onToggleMenu, menuOpen = false }) {
 
   return (
     <header className="ui-panel app-header">
-      <div className="flex min-w-0 items-center gap-3">
+      <div className="app-header__leading flex min-w-0 items-center gap-3">
         {onToggleMenu && <Button id="app-menu-toggle" iconOnly variant="secondary" className="app-menu-toggle" aria-label="Mở menu" aria-expanded={menuOpen} aria-controls="app-navigation" onClick={onToggleMenu}><Menu size={20} /></Button>}
       <div className="min-w-0">
         <h1>{pageTitle}</h1>
@@ -185,8 +185,8 @@ function Header({ onToggleMenu, menuOpen = false }) {
       </div>
       </div>
 
-      <div className="flex items-center gap-3">
-        {location.pathname !== "/calendar" && <Button to="/tasks" variant="secondary" className="hidden lg:inline-flex"><Search size={18} />Tìm công việc</Button>}
+      <div className="app-header__actions flex items-center gap-3">
+        {location.pathname !== "/calendar" && <Button to="/tasks" variant="secondary" className="app-header__search"><Search size={18} />Tìm công việc</Button>}
 
         <div className="relative">
           <button
@@ -206,11 +206,11 @@ function Header({ onToggleMenu, menuOpen = false }) {
           </button>
 
           {openNotifications && (
-            <div className="absolute right-0 top-[56px] w-[min(380px,calc(100vw-32px))] bg-white border border-pink-100 rounded-2xl shadow-xl overflow-hidden z-50">
-              <div className="px-5 py-4 border-b border-pink-100">
+            <div className="absolute right-0 top-[56px] w-[min(380px,calc(100vw-32px))] bg-white border border-gray-200 rounded-2xl shadow-xl overflow-hidden z-50">
+              <div className="px-5 py-4 border-b border-gray-200">
                 <h2 className="text-lg font-bold">Thông báo</h2>
                 <p className="text-sm text-gray-500 mt-1">
-                  Nhắc việc, trùng lịch và task cần xếp lịch
+                  Nhắc việc, trùng lịch và công việc cần xếp lịch
                 </p>
               </div>
 
@@ -260,13 +260,13 @@ function Header({ onToggleMenu, menuOpen = false }) {
         <button
           type="button"
           onClick={() => navigate("/profile")}
-          className="ui-button ui-button--secondary hidden md:inline-flex gap-3 py-1.5"
+          className="ui-button ui-button--secondary app-header__profile gap-3 py-1.5"
         >
-          <div className="w-8 h-8 rounded-full bg-pink-100 text-pink-600 flex items-center justify-center font-bold">
+          <div className="w-8 h-8 shrink-0 rounded-full bg-pink-100 text-pink-600 flex items-center justify-center font-bold">
             {userName ? userName.charAt(0).toUpperCase() : "U"}
           </div>
-          <div className="text-left">
-            <p className="font-semibold leading-5">{userName || "Bạn"}</p>
+          <div className="min-w-0 text-left">
+            <p className="font-semibold leading-5 truncate">{userName || "Bạn"}</p>
             <p className="text-xs text-gray-500">Hồ sơ cá nhân</p>
           </div>
         </button>

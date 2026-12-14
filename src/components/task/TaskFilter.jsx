@@ -10,7 +10,7 @@ function TaskFilter({ activeFilter, setActiveFilter }) {
           className={`px-5 py-3 rounded-2xl font-semibold transition ${
             activeFilter === filter
               ? "bg-pink-500 text-white"
-              : "bg-white text-gray-600 border border-pink-100 hover:bg-pink-50"
+              : "bg-white text-gray-600 border border-gray-200 hover:bg-pink-50"
           }`}
         >
           {filter}

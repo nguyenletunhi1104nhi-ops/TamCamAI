@@ -9,7 +9,7 @@ function DescriptionBox({ value, onChange }) {
         value={value}
         onChange={onChange}
         placeholder="Nhập mô tả chi tiết về nhiệm vụ, mục tiêu, yêu cầu..."
-        className="w-full h-36 border border-pink-100 rounded-2xl p-5 outline-none resize-none"
+        className="w-full h-36 border border-gray-200 rounded-2xl p-5 outline-none resize-none"
         maxLength={1000}
       />
 

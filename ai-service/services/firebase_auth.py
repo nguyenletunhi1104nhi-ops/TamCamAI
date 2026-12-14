@@ -83,6 +83,8 @@ def require_firebase_user(
             headers={"WWW-Authenticate": "Bearer"},
         ) from None
 
+    if getattr(request.state, "unsupported_group_scope", False):
+        raise HTTPException(status_code=501, detail="Chức năng AI chưa hỗ trợ không gian nhóm.")
     if request.url.path not in ("/skills", "/health") or request.query_params.get("probe"):
         REQUEST_LIMITS.admit(uid)
     request.state.firebase_user = {**claims, "uid": uid}

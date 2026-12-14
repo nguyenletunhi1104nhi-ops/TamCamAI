@@ -1,4 +1,7 @@
+import { fixMojibake, getConversationTitle, buildConversationSummarySnapshot } from "../../utils/chatConversationText.js";
 import { documentQuery, documentRetrievalQuery, isSingleTaskRequest, isCalendarNoteRequest } from "../../utils/intentRouting.js";
+import { personalChatStorageKeys } from "../../utils/personalChatStorage.js";
+import { readConversationPage } from "../../services/conversationHistory.js";
 import { useEffect, useRef, useState } from "react";
 import "./Chat.css";
 import { ConversationManager } from "./components/ConversationManager.jsx";
@@ -114,9 +117,10 @@ import { MutationReviewModal } from "./components/MutationReviewModal";
 function Chat() {
   const chatUser = useAuthUser();
   const { events: liveCalendarEvents, loading: loadingCalendar, error: calendarError, retry: retryCalendar } = useUserCalendarEvents();
-  const LOCAL_CHAT_STORAGE_KEY = `tamcam-chat-conversations:${chatUser?.uid || "guest"}`;
-  const LOCAL_DOCUMENT_STORAGE_KEY = `tamcam-chat-documents:${chatUser?.uid || "guest"}`;
-  const LOCAL_FEEDBACK_STORAGE_KEY = `tamcam-chat-feedback:${chatUser?.uid || "guest"}`;
+  const storageKeys = personalChatStorageKeys(chatUser?.uid || "guest");
+  const LOCAL_CHAT_STORAGE_KEY = storageKeys.conversations;
+  const LOCAL_DOCUMENT_STORAGE_KEY = storageKeys.documents;
+  const LOCAL_FEEDBACK_STORAGE_KEY = storageKeys.feedback;
   const API_BASE_URL =
     import.meta.env.VITE_API_BASE_URL || "http://localhost:5000";
   const AI_SERVICE_BASE_URL =
@@ -149,6 +153,8 @@ function Chat() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyListError, setHistoryListError] = useState("");
   const [historyAttempt, setHistoryAttempt] = useState(0);
+  const [historyHasMore, setHistoryHasMore] = useState(false);
+  const historyCursorRef = useRef(null), historyPageLockRef = useRef(false), historyPageErrorRef = useRef(false);
   const [editingTurn, setEditingTurn] = useState(null);
   const creatingConversationRef = useRef(false);
   const activeConversationRef = useRef("");
@@ -167,7 +173,7 @@ function Chat() {
   const setActiveConversationId = id => {
     activeConversationRef.current = id; setActiveConversationState(id);
     const uid = auth.currentUser?.uid;
-    if (uid && id) { try { localStorage.setItem(`tamcam_chat_active_${uid}`, id); } catch { /* Current session still works. */ } }
+    if (uid && id) { try { localStorage.setItem(personalChatStorageKeys(uid).activeConversation, id); } catch { /* Current session still works. */ } }
   };
   const [message, setMessageState] = useState("");
   const messageRef = useRef("");
@@ -197,7 +203,7 @@ function Chat() {
   const messagesEndRef = useRef(null);
   useEffect(() => { setCalendarEvents(liveCalendarEvents); }, [liveCalendarEvents]);
   useEffect(() => {
-    historyEpochRef.current++; requestManager.clear(); conversationStoreRef.current.clear(); conversationDraftsRef.current.clear(); setMessage(""); setHistoryErrors({}); setLoadingConversations(true);
+    historyEpochRef.current++; historyCursorRef.current = null; historyPageLockRef.current = false; historyPageErrorRef.current = false; setHistoryHasMore(false); requestManager.clear(); conversationStoreRef.current.clear(); conversationDraftsRef.current.clear(); setMessage(""); setHistoryErrors({}); setLoadingConversations(true);
     conversationMetaRef.current.clear(); remoteConversationIdsRef.current.clear(); deletedConversationsRef.current.clear(); setEditingTurn(null); setHistoryOpen(false);
     setDocuments([]); setConversations([]); setActiveConversationId(""); setMessages(defaultMessages);
     setAppSettings(DEFAULT_CHAT_SETTINGS);
@@ -211,79 +217,6 @@ function Chat() {
 
   const chatFileInputRef = useRef(null);
   const pendingScheduleTaskRef = useRef(null);
-
-  const fixMojibake = (text) => {
-    const value = String(text || "");
-
-    const looksMojibake =
-      value.includes("\u00c3") ||
-      value.includes("\u00c4") ||
-      value.includes("\u00c6") ||
-      value.includes("\u00c2") ||
-      value.includes("\u00e1\u00ba") ||
-      value.includes("\u00e1\u00bb");
-
-    if (!looksMojibake) {
-      return value;
-    }
-
-    try {
-      let decoded = value;
-
-      for (let index = 0; index < 3; index += 1) {
-        const bytes = Uint8Array.from(decoded, (char) => char.charCodeAt(0) & 255);
-        const nextValue = new TextDecoder("utf-8", {
-          fatal: false,
-        }).decode(bytes);
-
-        if (nextValue.includes("\ufffd") || nextValue === decoded) {
-          break;
-        }
-
-        decoded = nextValue;
-      }
-
-      return decoded;
-    } catch {
-      return value;
-    }
-  };
-
-  const getConversationTitle = (chatMessages) => {
-    const firstUserMessage = chatMessages.find(
-      (item) => item.role === "user" && item.content
-    );
-
-    if (!firstUserMessage) {
-      return "Chat mới";
-    }
-
-    return firstUserMessage.content.slice(0, 42);
-  };
-
-  const buildConversationSummarySnapshot = (chatMessages = []) => {
-    const recentMessages = chatMessages
-      .filter((item) => item?.content)
-      .slice(-8)
-      .map((item) => ({
-        role: item.role,
-        content: String(item.content).slice(0, 500),
-        intent: item.intent || "",
-      }));
-    const latestUserMessage = [...recentMessages]
-      .reverse()
-      .find((item) => item.role === "user");
-    const latestAssistantMessage = [...recentMessages]
-      .reverse()
-      .find((item) => item.role === "assistant");
-
-    return {
-      currentTopic: latestUserMessage?.content || "",
-      currentState: latestAssistantMessage?.content || "",
-      recentMessages,
-      updatedAt: new Date().toISOString(),
-    };
-  };
 
   const getChatUploadErrorMessage = (error) => {
     if (getChatApiErrorKind(error) === "network") return "Chưa kết nối được dịch vụ tài liệu nên chưa thể đọc file. Bạn hãy thử tải lại sau.";
@@ -516,6 +449,7 @@ function Chat() {
   };
 
   const handleClearChatHistory = async () => {
+    if (historyHasMore || loadingConversations) throw new Error("history-not-fully-loaded");
     if (!window.confirm("Xóa tất cả hội thoại trong tài khoản và trên thiết bị này? Tài liệu và công việc được giữ lại.")) return;
     const results = await Promise.allSettled(conversations.map(item => deleteConversation(item, false)));
     if (results.some(result => result.status === "rejected")) throw new Error("history-delete-incomplete");
@@ -716,18 +650,13 @@ function Chat() {
 
       try {
         setLoadingConversations(true); setHistoryListError("");
-        const conversationQuery = query(
-          collection(db, "chatConversations"),
-          where("userId", "==", uid)
-        );
         const versions = new Map([...conversationMetaRef.current].map(([id, meta]) => [id, meta.writeVersion || 0]));
-        const snapshot = await getDocs(conversationQuery);
+        let activeId = activeConversationRef.current;
+        try { activeId ||= localStorage.getItem(personalChatStorageKeys(uid).activeConversation) || ""; } catch { /* Optional restoration only. */ }
+        const page = await readConversationPage({ db, userId: uid, activeId, isCurrent: () => active && auth.currentUser?.uid === uid });
         if (!active) return;
-        const conversationData = snapshot.docs
-          .map((conversationDoc) => ({
-            ...conversationDoc.data(),
-            id: conversationDoc.id,
-          }))
+        historyCursorRef.current = page.cursor; historyPageErrorRef.current = false; setHistoryHasMore(page.hasMore);
+        const conversationData = page.items
           .filter(item => !deletedConversationsRef.current.has(item.id))
           .sort((firstConversation, secondConversation) => {
             const firstTime =
@@ -744,7 +673,7 @@ function Chat() {
         for (const item of conversationData) { remoteConversationIdsRef.current.add(item.id); const meta = conversationMetaRef.current.get(item.id) || {}; conversationMetaRef.current.set(item.id, { ...meta, customTitle: (meta.writeVersion || 0) !== (versions.get(item.id) || 0) ? meta.customTitle || "" : item.customTitle || "" }); }
         const restore = items => {
           let stored;
-          try { stored = localStorage.getItem(`tamcam_chat_active_${uid}`); } catch { /* Use the newest available conversation. */ }
+          try { stored = localStorage.getItem(personalChatStorageKeys(uid).activeConversation); } catch { /* Use the newest available conversation. */ }
           const selected = items.find(item => item.id === activeConversationRef.current) || items.find(item => item.id === stored) || items[0];
           if (selected) {
             const typedWhileLoading = messageRef.current;
@@ -798,6 +727,35 @@ function Chat() {
     fetchConversations().finally(() => { if (active) setLoadingConversations(false); });
     return () => { active = false; };
   }, [chatUser?.uid, historyAttempt]);
+
+  async function loadMoreConversations() {
+    const uid = chatUser?.uid, epoch = historyEpochRef.current;
+    if (!uid || !historyHasMore || historyPageLockRef.current || loadingConversations) return;
+    historyPageLockRef.current = true; setLoadingConversations(true); setHistoryListError("");
+    try {
+      const page = await readConversationPage({ db, userId: uid, cursor: historyCursorRef.current,
+        isCurrent: () => mountedRef.current && historyEpochRef.current === epoch && auth.currentUser?.uid === uid });
+      if (historyEpochRef.current !== epoch) return;
+      const incoming = page.items.filter(item => !deletedConversationsRef.current.has(item.id));
+      for (const item of incoming) {
+        remoteConversationIdsRef.current.add(item.id);
+        if (!conversationMetaRef.current.has(item.id)) conversationMetaRef.current.set(item.id, { customTitle: item.customTitle || "" });
+        if (!conversationStoreRef.current.get(item.id)) conversationStoreRef.current.set(item.id, item.messages || []);
+      }
+      setConversations(current => {
+        // Already loaded items may contain newer unsaved edits. A page must not
+        // overwrite them or resurrect records deleted while the request waited.
+        const ids = new Set(current.map(item => item.id));
+        return [...current, ...incoming.filter(item => !ids.has(item.id) && !deletedConversationsRef.current.has(item.id))]
+          .sort((a, b) => (b.updatedAtLocal || b.updatedAt?.toMillis?.() || 0) - (a.updatedAtLocal || a.updatedAt?.toMillis?.() || 0));
+      });
+      historyCursorRef.current = page.cursor; historyPageErrorRef.current = false; setHistoryHasMore(page.hasMore);
+    } catch {
+      if (historyEpochRef.current === epoch) { historyPageErrorRef.current = true; setHistoryListError("Chưa tải được trang lịch sử tiếp theo. Các hội thoại đã tải vẫn được giữ lại."); }
+    } finally {
+      if (historyEpochRef.current === epoch) { historyPageLockRef.current = false; setLoadingConversations(false); }
+    }
+  }
 
   const getIncompleteSteps = (task) => {
     const checklist =
@@ -7533,7 +7491,7 @@ if (!auth.currentUser && shouldAnswerDocumentQuestion(cleanMessage) && isWeakAss
 
   return (
     <>
-    <div className="chat-basic rounded-2xl border border-pink-100 bg-white">
+    <div className="chat-basic rounded-2xl border border-gray-200 bg-white">
       <ChatHeader
         loadingTasks={loadingTasks}
         taskCount={tasks.length}
@@ -7613,7 +7571,8 @@ if (!auth.currentUser && shouldAnswerDocumentQuestion(cleanMessage) && isWeakAss
     </div>
     {historyOpen && <ConversationManager conversations={conversations} activeId={activeConversationId} onSelect={handleSelectConversation}
       onClose={() => setHistoryOpen(false)} onRename={renameConversation} onDelete={deleteConversation} onClear={handleClearChatHistory}
-      loading={loadingConversations} error={historyListError} onRetry={() => setHistoryAttempt(value => value + 1)} />}
+      loading={loadingConversations} error={historyListError} hasMore={historyHasMore} onLoadMore={loadMoreConversations}
+      onRetry={() => historyPageErrorRef.current ? loadMoreConversations() : setHistoryAttempt(value => value + 1)} />}
     <CreatedTaskPreview
       preview={createdTaskPreview}
       formatTaskSchedule={formatTaskSchedule}

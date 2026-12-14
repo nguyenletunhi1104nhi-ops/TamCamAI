@@ -95,6 +95,19 @@ class FirebaseAuthTests(unittest.TestCase):
         with patch("services.firebase_auth.verify_firebase_token", side_effect=TransportError("offline")):
             self.assertEqual(self.client.get("/skills", headers={"Authorization": f"Bearer {self.token()}"}).status_code, 503)
 
+    def test_group_scope_rejected_before_ai_routes_without_dropping_unknown_fields(self):
+        headers = {"Authorization": f"Bearer {self.token()}"}
+        for path in ("/chat", "/analyze-document", "/rewrite-task-draft"):
+            for scope in ({"workspaceId": "synthetic-group"}, {"contextBundle": {"workspaceId": "synthetic-group"}},
+                          {"tasks": [{"scope": {"type": "group"}}]}):
+                with self.subTest(path=path, scope=scope), patch("app.handle_chat") as chat_handler:
+                    result = self.client.post(path, headers=headers, json={"message": "hi", **scope})
+                    self.assertEqual(result.status_code, 501)
+                    chat_handler.assert_not_called()
+        self.assertEqual(self.client.get("/skills?workspaceId=synthetic-group", headers=headers).status_code, 501)
+        self.assertEqual(self.client.get("/skills", headers={**headers, "X-TamCam-Workspace-Id": "synthetic-group"}).status_code, 501)
+        self.assertEqual(self.client.post("/chat", json={"message": "hi", "workspaceId": "synthetic-group"}).status_code, 401)
+
 
 if __name__ == "__main__":
     unittest.main()

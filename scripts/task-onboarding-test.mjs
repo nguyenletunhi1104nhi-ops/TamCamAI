@@ -4,6 +4,7 @@ import path from "node:path";
 import vm from "node:vm";
 import * as React from "react";
 import * as jsxRuntime from "react/jsx-runtime";
+import * as icons from "lucide-react";
 import { act, create } from "react-test-renderer";
 import { transformWithOxc } from "vite";
 
@@ -40,9 +41,7 @@ const mocks = {
     useNavigate: () => () => {},
     useLocation: () => ({ pathname: "/chat" }),
   },
-  "lucide-react": Object.fromEntries([
-    "AlertTriangle", "Bot", "Plus", "Send", "Trash2", "Upload", "Bell", "CalendarClock", "ListTodo", "Search", "Menu",
-  ].map((name) => [name, () => null])),
+  "lucide-react": icons,
   "firebase/auth": {
     onAuthStateChanged: (_auth, callback) => {
       authListeners.add(callback);
@@ -79,6 +78,7 @@ async function load(filename) {
   filename = path.resolve(filename);
   if (modules.has(filename)) return modules.get(filename);
   let source = await fs.readFile(filename, "utf8");
+  if (filename.endsWith(".json")) return synthetic(filename, { default: JSON.parse(source) });
   if (filename.endsWith(".jsx")) source = (await transformWithOxc(source, filename, { jsx: { runtime: "automatic" } })).code;
   const module = new vm.SourceTextModule(source, { identifier: filename });
   modules.set(filename, module);
@@ -175,7 +175,16 @@ try {
   assert.ok(prompt.includes("lập lịch học"));
   await act(async () => renderer.update(React.createElement(ChatQuickActions, { ...props, loading: false, taskCount: 2 })));
   assert.equal(renderer.root.findAllByType("a").length, 0);
-  assert.deepEqual(renderer.root.findAllByType("button").map((button) => button.props.children), ["Hôm nay cần làm gì?", "Việc quá hạn"]);
+  const suggestions = renderer.root.findAllByType("button");
+  assert.deepEqual(suggestions.map((button) => button.props.children), ["Hôm nay cần làm gì?", "Việc quá hạn", "Ưu tiên việc nào?", "Lập kế hoạch ngày mai"]);
+  for (const suggestion of suggestions) {
+    prompt = "";
+    await act(async () => suggestion.props.onClick());
+    assert.ok(prompt.trim(), "each visible suggestion submits an actual prompt");
+  }
+  await act(async () => renderer.update(React.createElement(ChatQuickActions, { ...props, loading: false, taskCount: 2, documentName: "Tai_lieu_thu.txt" })));
+  await act(async () => renderer.root.findAllByType("button").at(-1).props.onClick());
+  assert.ok(prompt.includes("Tai_lieu_thu.txt"), "document suggestion uses the supplied document context");
   await act(async () => renderer.unmount());
   console.log("PASS context quick actions: loading/error hidden, empty navigation, existing-task prompts");
 

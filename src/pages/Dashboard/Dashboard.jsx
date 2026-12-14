@@ -1,4 +1,6 @@
 import StateMessage from "../../components/ui/StateMessage";
+import DashboardSection from "../../components/dashboard/DashboardSection";
+import "./Dashboard.css";
 import { localDateKey, summarizeTasks, isTaskCompleted, taskOccursOn } from "../../utils/taskState";
 import { useMemo } from "react";
 import { Link } from "react-router-dom";
@@ -53,13 +55,13 @@ function Dashboard() {
   if (error) return <div className="dashboard-page"><div className="dashboard-layout"><TaskSyncError error={error} onRetry={retry} /><AISuggestionCard error={error} onRetry={retry} /></div></div>;
 
   return (
-    <div className="ui-stack">
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-6">
+    <div className="dashboard-page"><div className="dashboard-layout">
+      <div className="dashboard-kpis">
         <StatsCard
-          title="Tổng task"
+          title="Tổng công việc"
           value={dashboardData.total}
-          note={`${dashboardData.pending} task đang cần xử lý`}
-          icon="📋"
+          note={`${dashboardData.pending} công việc đang cần xử lý`}
+          icon="total"
           tone="pink"
         />
 
@@ -68,18 +70,18 @@ function Dashboard() {
           value={dashboardData.pending}
           note={
             dashboardData.overdue > 0
-              ? `${dashboardData.overdue} task đã quá hạn`
+              ? `${dashboardData.overdue} công việc đã quá hạn`
               : "Cần hoàn thành sớm"
           }
-          icon="⏰"
+          icon="pending"
           tone="orange"
         />
 
         <StatsCard
           title="Hoàn thành"
           value={dashboardData.completed}
-          note="task đã xử lý xong"
-          icon="✅"
+          note="công việc đã xử lý xong"
+          icon="completed"
           tone="green"
         />
 
@@ -88,31 +90,23 @@ function Dashboard() {
           value={dashboardData.today}
           note={
             dashboardData.unscheduled > 0
-              ? `${dashboardData.unscheduled} task chưa có lịch`
+              ? `${dashboardData.unscheduled} công việc chưa có lịch`
               : "Đừng để lỡ hạn nhé"
           }
-          icon="🗓️"
+          icon="today"
           tone="purple"
         />
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-        <div className="xl:col-span-2 space-y-6">
-          <div className="ui-panel">
-            <div className="flex items-center justify-between mb-5">
-              <h2 className="text-lg font-semibold">Task sắp tới</h2>
-
-              <Link to="/tasks" className="text-pink-500 font-semibold">
-                Xem tất cả
-              </Link>
-            </div>
-
+      <div className="dashboard-grid">
+        <div className="dashboard-primary">
+          <DashboardSection className="dashboard-upcoming" title="Công việc sắp tới" action={<Link to="/tasks">Xem tất cả</Link>}>
             {dashboardData.upcomingTasks.length === 0 ? (
-              <div className="border border-dashed border-pink-200 bg-pink-50 rounded-2xl p-6 text-gray-500">
+              <div className="dashboard-empty">
                 Hiện chưa có nhiệm vụ sắp tới.
               </div>
             ) : (
-              <div className="space-y-4">
+              <div className="dashboard-task-list">
                 {dashboardData.upcomingTasks.map((task) => (
                   <TaskCard
                     key={task.id}
@@ -127,17 +121,15 @@ function Dashboard() {
                 ))}
               </div>
             )}
-          </div>
-
+          </DashboardSection>
           <WeeklyProgress tasks={tasks} />
         </div>
-
-        <div className="space-y-6">
+        <div className="dashboard-secondary">
           <ScheduleCard tasks={tasks} />
           <AISuggestionCard tasks={tasks} />
         </div>
       </div>
-    </div>
+    </div></div>
   );
 }
 

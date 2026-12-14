@@ -2,6 +2,7 @@ import { observeDatabaseRead } from "./operationalMetrics.js";
 import { isTaskActive } from "../../src/utils/taskState.js";
 import { compactPermittedMemory, selectProductivityContext, userTimeZone } from "../../src/utils/productivityContext.js";
 import { isExpiredMemory, normalizeMemoryText } from "./memoryPolicy.js";
+import { readBoundedQuery } from "./boundedFirestoreRead.js";
 
 const MEMORY_LIMIT = 8;
 const TASK_LIMIT = 12;
@@ -72,12 +73,7 @@ function rankMemories(memories, message, now) {
 }
 
 async function queryOwnedCollection(db, collectionName, userId) {
-  const snapshot = await observeDatabaseRead(() => db.collection(collectionName).where("userId", "==", userId).get());
-
-  return snapshot.docs.map((document) => ({
-    id: document.id,
-    ...document.data(),
-  }));
+  return readBoundedQuery(db.collection(collectionName).where("userId", "==", userId));
 }
 
 function groupMemoriesByType(memories) {

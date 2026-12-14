@@ -1,0 +1,17 @@
+.workspace-page { display: grid; gap: 16px; min-width: 0; }
+.workspace-page h2, .workspace-page h3, .workspace-page h4 { font-weight: 650; overflow-wrap: anywhere; }
+.workspace-page h2 { font-size: 1.25rem; }
+.workspace-stack { display: grid; gap: 12px; min-width: 0; }
+.workspace-toolbar, .workspace-actions { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; }
+.workspace-page label { display: grid; gap: 6px; min-width: 0; font-size: 14px; }
+.workspace-page input:not([type=checkbox]), .workspace-page textarea, .workspace-page select { width: 100%; min-width: 0; border: 1px solid var(--app-border); background: var(--app-surface); color: var(--app-text); border-radius: var(--app-radius-control); padding: 10px 12px; font: inherit; }
+.workspace-page input:focus-visible, .workspace-page select:focus-visible, .workspace-page textarea:focus-visible { outline: 2px solid var(--app-brand); outline-offset: 2px; }
+.workspace-page textarea { min-height: 80px; resize: vertical; }
+.workspace-page .workspace-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 12px; }
+.workspace-description { white-space: pre-wrap; overflow-wrap: anywhere; }
+.workspace-members, .workspace-checklist { display: grid; gap: 8px; }
+.workspace-members li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.workspace-checklist label { display: flex; align-items: center; gap: 10px; min-height: 44px; overflow-wrap: anywhere; }
+.workspace-checklist input { accent-color: var(--app-brand); width: 20px; height: 20px; flex-shrink: 0; }
+.workspace-error { padding: 12px; border: 1px solid var(--app-danger); border-radius: var(--app-radius); color: var(--app-danger); }
+.workspace-page .ui-button { min-height: 44px; }

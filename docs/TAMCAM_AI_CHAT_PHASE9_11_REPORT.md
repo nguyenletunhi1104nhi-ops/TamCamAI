@@ -1,6 +1,6 @@
 # AI Chat — Phase 9, 10 và 11
 
-Đã thực hiện trên mã nguồn local ngày 06/12/2026; chưa deploy.
+Đợt kiểm thử local thực hiện ngày 06/12/2026. Sau đó đã phát hành theo yêu cầu người dùng; xem [biên bản deployment](TAMCAM_AI_PHASES_DEPLOYMENT_20261206.md) để biết commit, phạm vi và kiểm chứng Production.
 
 - [Phase 9: hiệu năng, context, chi phí và số liệu đo](TAMCAM_AI_CHAT_PHASE9_PERFORMANCE.md).
 - [Phase 10: authentication, authorization, rate limit và giới hạn kiểm chứng](TAMCAM_AI_CHAT_PHASE10_SECURITY.md).

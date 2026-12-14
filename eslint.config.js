@@ -5,7 +5,10 @@ import reactRefresh from 'eslint-plugin-react-refresh'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
-  globalIgnores(['dist']),
+  // Generated evidence/release copies are not authored source. Keep scripts,
+  // server and ai-service JS source covered by the normal root lint command.
+  globalIgnores(['**/node_modules/**', '**/dist/**', '**/build/**', 'dist-ssr/**',
+    'artifacts/**', '**/*.local/**', '.firebase/**', '**/.venv/**', 'DocEE-en/**']),
   {
     files: ['**/*.{js,jsx}'],
     extends: [

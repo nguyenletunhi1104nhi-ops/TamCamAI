@@ -25,6 +25,8 @@ const HealthCheck = lazy(() => import("../pages/HealthCheck/HealthCheck"));
 const CreateTask = lazy(() => import("../pages/CreateTask/CreateTask"));
 const TaskDetail = lazy(() => import("../pages/TaskDetail/TaskDetail"));
 const EditTask = lazy(() => import("../pages/EditTask/EditTask"));
+const Workspaces = lazy(() => import("../pages/Workspaces/Workspaces"));
+const GroupChat = lazy(() => import("../pages/GroupChat/GroupChat"));
 
 function PageLoading() {
   return (
@@ -53,6 +55,10 @@ function AppRoutes() {
         }
       >
         <Route path="/dashboard" element={<Dashboard />} />
+        <Route path="/workspaces" element={<Workspaces />} />
+        <Route path="/workspaces/:wid" element={<Workspaces />} />
+        <Route path="/workspaces/:wid/chat" element={<GroupChat />} />
+        <Route path="/workspaces/:wid/invitations/:iid" element={<Workspaces />} />
         <Route path="/upload" element={<UploadDocument />} />
         <Route path="/analysis" element={<AIAnalysis />} />
         <Route path="/analysis-result" element={<AnalysisResult />} />

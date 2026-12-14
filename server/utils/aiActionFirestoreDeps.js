@@ -1,14 +1,15 @@
 import { taskLifecycleFields } from "../../src/utils/taskState.js";
 import { getAdminFieldValue, getAdminFirestore } from "./serverFirebase.js";
+import { newExecutionAttempt, canReclaimExecution, bindActionMutationJournal, confirmReconciledAction } from "./aiActionMutationJournal.js";
+import { readBoundedQuery } from "./boundedFirestoreRead.js";
 
-export function createFirestoreActionDeps() {
-  const db = getAdminFirestore();
-  const FieldValue = getAdminFieldValue();
+export function createFirestoreActionDeps({ db = getAdminFirestore(), FieldValue = getAdminFieldValue(), now = Date.now } = {}) {
 
-  return {
+  const deps = {
     serverTimestamp: () => FieldValue.serverTimestamp(),
     claimExecution: async ({ executionId, legacyExecutionId, record }) => {
       const ref = db.collection("aiActionExecutions").doc(executionId);
+      const attempt = newExecutionAttempt(record, now());
 
       return db.runTransaction(async (transaction) => {
         const snapshot = await transaction.get(ref);
@@ -19,8 +20,12 @@ export function createFirestoreActionDeps() {
           const existing = snapshot.data();
           if (existing.userId === record.userId && existing.actionType === record.actionType &&
               ["failed", "calendar_conflict"].includes(existing.status) && ["validation_failed", "forbidden", "calendar_conflict"].includes(existing.errorType)) {
-            transaction.set(ref, record);
-            return { claimed: true, record };
+            transaction.set(ref, attempt);
+            return { claimed: true, record: attempt };
+          }
+          if (canReclaimExecution(existing, record, now())) {
+            transaction.set(ref, { ...attempt, createdAt: existing.createdAt });
+            return { claimed: true, record: attempt };
           }
           return {
             claimed: false,
@@ -31,11 +36,11 @@ export function createFirestoreActionDeps() {
           };
         }
 
-        transaction.set(ref, record);
+        transaction.set(ref, attempt);
 
         return {
           claimed: true,
-          record,
+          record: attempt,
         };
       });
     },
@@ -123,12 +128,7 @@ export function createFirestoreActionDeps() {
       // Compare full intervals in the shared timezone-aware conflict selector;
       // filtering only startDate would miss spanning events and shifted dates.
 
-      const snapshot = await eventsQuery.get();
-
-      return snapshot.docs.map((eventDocument) => ({
-        ...eventDocument.data(),
-        id: eventDocument.id,
-      }));
+      return readBoundedQuery(eventsQuery);
     },
     addCalendarEvent: async (payload) => {
       const ref = await db.collection("calendarEvents").add(payload);
@@ -164,4 +164,7 @@ export function createFirestoreActionDeps() {
       return { id: ref.id };
     },
   };
+  deps.forExecution = context => bindActionMutationJournal({ db, FieldValue, now, context, base: deps });
+  deps.confirmReconciledExecution = args => confirmReconciledAction({ db, FieldValue, ...args });
+  return deps;
 }

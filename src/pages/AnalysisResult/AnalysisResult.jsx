@@ -1,3 +1,4 @@
+import { uiLabel } from "../../utils/uiLabels";
 import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
@@ -14,17 +15,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import {
-  FiAlertTriangle,
-  FiBarChart2,
-  FiCalendar,
-  FiCheckCircle,
-  FiClock,
-  FiDatabase,
-  FiFileText,
-  FiList,
-  FiTarget,
-} from "react-icons/fi";
+import { TriangleAlert as FiAlertTriangle, ChartNoAxesColumn as FiBarChart2, CalendarDays as FiCalendar, CircleCheck as FiCheckCircle, Clock3 as FiClock, Database as FiDatabase, FileText as FiFileText, List as FiList, Target as FiTarget } from "lucide-react";
 import {
   addDoc,
   collection,
@@ -94,10 +85,10 @@ function getConfidenceLevel(analysisData, tasks, dataInsights) {
 
 function getActionabilityText(isActionable, taskCount) {
   if (isActionable && taskCount > 0) {
-    return "Có việc có thể tạo task";
+    return "Có việc có thể tạo công việc";
   }
 
-  return "Nên đọc/tóm tắt trước, chưa nên tự tạo task";
+  return "Nên đọc/tóm tắt trước, chưa nên tự tạo công việc";
 }
 
 function getTaskSelectionKey(task, index) {
@@ -414,12 +405,12 @@ function AnalysisResult() {
     }
 
     if (tasks.length === 0) {
-      alert("Chưa có task đủ rõ để đưa vào Task List.");
+      alert("Chưa có công việc đủ rõ để đưa vào Danh sách công việc.");
       return;
     }
 
     if (selectedImportTasks.length === 0) {
-      alert("Bạn chưa chọn task nào để import.");
+      alert("Bạn chưa chọn công việc nào để import.");
       return;
     }
 
@@ -490,11 +481,11 @@ function AnalysisResult() {
         }
       }
 
-      alert(`Đã import ${selectedImportTasks.length} task vào Task List.`);
+      alert(`Đã import ${selectedImportTasks.length} công việc vào Danh sách công việc.`);
       navigate("/tasks");
     } catch (error) {
       console.error("Import extracted tasks error:", error);
-      alert("Không thể import task.");
+      alert("Không thể import công việc.");
     } finally {
       setImporting(false);
     }
@@ -609,20 +600,20 @@ function AnalysisResult() {
 
   return (
     <div className="space-y-8">
-      <div className="bg-green-50 border border-green-200 rounded-3xl p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
+      <div className="bg-green-50 border border-green-200 rounded-2xl p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
         <div className="flex items-center gap-4">
-          <FiCheckCircle className="text-5xl text-green-500 shrink-0" />
+          <FiCheckCircle className="text-5xl text-green-500 shrink-0"  size={40} />
           <div>
             <h1 className="text-2xl font-bold text-green-700">
               Phân tích hoàn tất
             </h1>
             <p className="text-gray-600 mt-1">
-              Tấm Cám đã đọc tài liệu, tách nội dung, dữ liệu và task nháp nếu có.
+              Tấm Cám đã đọc tài liệu, tách nội dung, dữ liệu và công việc nháp nếu có.
             </p>
           </div>
         </div>
 
-        <div className="bg-white border border-green-100 rounded-2xl px-6 py-4 min-w-[260px]">
+        <div className="bg-white border border-green-100 rounded-2xl px-6 py-4 min-w-0 w-full lg:w-auto">
           <p className="font-semibold line-clamp-1">{fileName}</p>
           <p className="text-gray-500 text-sm">{formatFileSize(fileSize)}</p>
         </div>
@@ -630,37 +621,37 @@ function AnalysisResult() {
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6">
         <MetricCard
-          icon={<FiFileText />}
+          icon={<FiFileText  size={20} />}
           title="Loại tài liệu"
-          value={analysisData.documentType || "Chưa rõ"}
-          note={analysisData.analysisSource || "Document Analysis"}
+          value={uiLabel(analysisData.documentType) || "Chưa rõ"}
+          note={analysisData.analysisSource || "Phân tích tài liệu"}
         />
         <MetricCard
-          icon={<FiTarget />}
+          icon={<FiTarget  size={20} />}
           title="Trạng thái"
           value={getActionabilityText(isActionable, tasks.length)}
-          note={`${tasks.length} task có thể tạo`}
+          note={`${tasks.length} công việc có thể tạo`}
         />
         <MetricCard
-          icon={<FiDatabase />}
+          icon={<FiDatabase  size={20} />}
           title="Độ tin cậy"
           value={confidenceLevel}
           note={`${analysisData.textLength || 0} ký tự đã đọc`}
         />
         <MetricCard
-          icon={<FiBarChart2 />}
+          icon={<FiBarChart2  size={20} />}
           title="Dữ liệu số"
           value={dataInsights ? "Có phân tích" : "Không có"}
           note={`${predictions.length} dự báo, ${outliers.length} bất thường`}
         />
       </div>
 
-      <SectionCard title="Đây là file gì" eyebrow="Document Intelligence">
+      <SectionCard title="Đây là tệp gì" eyebrow="Document Intelligence">
         <p className="text-gray-700 leading-7">
           {analysisData.documentSummaryText ||
             documentSummary?.overview ||
             analysisData.documentPurpose ||
-            "Tài liệu này cần được đọc hiểu thêm trước khi tạo task."}
+            "Tài liệu này cần được đọc hiểu thêm trước khi tạo công việc."}
         </p>
         <div className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-3 text-sm">
           <InfoPill label="Nguồn" value={analysisData.analysisSource || "local"} />
@@ -743,7 +734,7 @@ function AnalysisResult() {
                 {groupChartData.length === 0 &&
                   timeSeriesChartData.length === 0 &&
                   categoryChartData.length > 0 && (
-                    <ChartPanel title="Phân bổ task đề xuất" subtitle="Theo nhóm nhiệm vụ">
+                    <ChartPanel title="Phân bổ công việc đề xuất" subtitle="Theo nhóm nhiệm vụ">
                       <ResponsiveContainer width="100%" height={260}>
                         <PieChart>
                           <Pie
@@ -814,7 +805,7 @@ function AnalysisResult() {
         <SectionCard title="Dự báo tầng 4" eyebrow="Predictive Analytics">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {predictions.slice(0, 4).map((prediction, index) => (
-              <div key={`prediction-${index}`} className="rounded-2xl border border-pink-100 bg-pink-50 p-5">
+              <div key={`prediction-${index}`} className="rounded-2xl border border-gray-200 bg-gray-50 p-5">
                 <p className="font-bold text-gray-900">{prediction.metric}</p>
                 <p className="mt-2 text-gray-700">
                   Kỳ tiếp theo khoảng{" "}
@@ -844,38 +835,38 @@ function AnalysisResult() {
       )}
 
       {textPreview && (
-        <SectionCard title="Preview tài liệu" eyebrow="Raw Text">
-          <pre className="whitespace-pre-wrap text-sm text-gray-600 bg-pink-50 rounded-2xl p-5 max-h-[220px] overflow-y-auto">
+        <SectionCard title="Xem trước tài liệu" eyebrow="Raw Text">
+          <pre className="whitespace-pre-wrap text-sm text-gray-600 bg-gray-50 rounded-2xl p-5 max-h-[220px] overflow-y-auto">
             {textPreview}
           </pre>
         </SectionCard>
       )}
 
-      <SectionCard title="Task nháp từ tài liệu" eyebrow="Action Items">
+      <SectionCard title="Công việc nháp từ tài liệu" eyebrow="Action Items">
         {!isActionable || displayTasks.length === 0 ? (
-          <div className="border border-dashed border-pink-200 bg-pink-50 rounded-2xl p-6 text-gray-600">
+          <div className="border border-dashed border-pink-200 bg-gray-50 rounded-2xl p-6 text-gray-600">
             <div className="flex gap-3">
-              <FiAlertTriangle className="text-pink-500 text-2xl shrink-0" />
+              <FiAlertTriangle className="text-pink-500 text-2xl shrink-0"  size={20} />
               <div>
                 <p className="font-semibold text-gray-900">
-                  Chưa nên tự động tạo task từ tài liệu này.
+                  Chưa nên tự động tạo công việc từ tài liệu này.
                 </p>
                 <p className="mt-2">
                   Tấm Cám sẽ ưu tiên tóm tắt, giải thích và hỏi lại bạn nếu cần
-                  biến nội dung này thành lịch/task cụ thể.
+                  biến nội dung này thành lịch/công việc cụ thể.
                 </p>
               </div>
             </div>
           </div>
         ) : (
           <div className="space-y-4">
-            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 rounded-2xl border border-pink-100 bg-pink-50 p-4">
+            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 rounded-2xl border border-gray-200 bg-gray-50 p-4">
               <div>
                 <p className="font-semibold text-gray-900">
-                  Đã chọn {selectedImportTasks.length}/{draftTasks.length} task để import
+                  Đã chọn {selectedImportTasks.length}/{draftTasks.length} công việc để import
                 </p>
                 <p className="text-sm text-gray-600 mt-1">
-                  Chỉ những task được chọn mới được đưa vào Task List và Calendar.
+                  Chỉ những công việc được chọn mới được đưa vào Danh sách công việc và Lịch.
                 </p>
               </div>
 
@@ -900,7 +891,7 @@ function AnalysisResult() {
             {scheduleConflicts.length > 0 && (
               <div className="rounded-2xl border border-red-200 bg-red-50 p-4">
                 <div className="flex gap-3">
-                  <FiAlertTriangle className="mt-0.5 shrink-0 text-2xl text-red-500" />
+                  <FiAlertTriangle className="mt-0.5 shrink-0 text-2xl text-red-500"  size={20} />
                   <div className="min-w-0">
                     <p className="font-semibold text-red-700">
                       Có {scheduleConflicts.length} lịch bị trùng trước khi import
@@ -939,7 +930,7 @@ function AnalysisResult() {
                       ))}
                     </div>
                     <p className="mt-3 text-sm text-red-600">
-                      Bạn có thể sửa ngày/giờ ở task nháp bên dưới trước khi import.
+                      Bạn có thể sửa ngày/giờ ở công việc nháp bên dưới trước khi import.
                     </p>
                   </div>
                 </div>
@@ -957,7 +948,7 @@ function AnalysisResult() {
                   className={`border rounded-2xl p-5 transition ${
                     isSelected
                       ? "border-pink-300 bg-white"
-                      : "border-pink-100 bg-gray-50/70 opacity-75"
+                      : "border-gray-200 bg-gray-50/70 opacity-75"
                   }`}
                 >
                   <div className="flex flex-col xl:flex-row xl:items-start xl:justify-between gap-4">
@@ -968,14 +959,14 @@ function AnalysisResult() {
                           checked={isSelected}
                           onChange={() => toggleTaskSelection(item, index)}
                           className="h-5 w-5 accent-pink-500"
-                          aria-label={`Chọn task ${item.title || index + 1}`}
+                          aria-label={`Chọn công việc ${item.title || index + 1}`}
                         />
                       </label>
 
                       <div className="min-w-0">
                         <label className="block">
                           <span className="text-sm font-semibold text-gray-600">
-                            Tên task
+                            Tên công việc
                           </span>
                           <input
                             type="text"
@@ -983,7 +974,7 @@ function AnalysisResult() {
                             onChange={(event) =>
                               updateDraftTask(index, "title", event.target.value)
                             }
-                            className="mt-2 w-full rounded-xl border border-pink-100 px-4 py-3 font-bold text-gray-900 outline-none focus:border-pink-400"
+                            className="mt-2 w-full rounded-xl border border-gray-200 px-4 py-3 font-bold text-gray-900 outline-none focus:border-pink-400"
                           />
                         </label>
 
@@ -998,7 +989,7 @@ function AnalysisResult() {
                               onChange={(event) =>
                                 updateDraftTask(index, "type", event.target.value)
                               }
-                              className="mt-2 w-full rounded-xl border border-pink-100 px-4 py-2.5 text-gray-700 outline-none focus:border-pink-400"
+                              className="mt-2 w-full rounded-xl border border-gray-200 px-4 py-2.5 text-gray-700 outline-none focus:border-pink-400"
                             />
                           </label>
 
@@ -1011,7 +1002,7 @@ function AnalysisResult() {
                               onChange={(event) =>
                                 updateDraftTask(index, "priority", event.target.value)
                               }
-                              className="mt-2 w-full rounded-xl border border-pink-100 px-4 py-2.5 text-gray-700 outline-none focus:border-pink-400"
+                              className="mt-2 w-full rounded-xl border border-gray-200 px-4 py-2.5 text-gray-700 outline-none focus:border-pink-400"
                             >
                               <option value="Cao">Cao</option>
                               <option value="Trung bình">Trung bình</option>
@@ -1030,17 +1021,17 @@ function AnalysisResult() {
                               updateDraftTask(index, "description", event.target.value)
                             }
                             rows={3}
-                            className="mt-2 w-full rounded-xl border border-pink-100 px-4 py-3 text-sm leading-6 text-gray-700 outline-none focus:border-pink-400"
+                            className="mt-2 w-full rounded-xl border border-gray-200 px-4 py-3 text-sm leading-6 text-gray-700 outline-none focus:border-pink-400"
                           />
                         </label>
                       </div>
                     </div>
 
                     <div className="xl:text-right shrink-0">
-                      <div className="grid grid-cols-1 gap-3 min-w-[220px]">
+                      <div className="grid grid-cols-1 gap-3 min-w-0">
                         <label className="block text-left">
                           <span className="text-sm font-semibold text-gray-600 flex items-center gap-2">
-                            <FiCalendar /> Ngày
+                            <FiCalendar  size={20} /> Ngày
                           </span>
                           <input
                             type="date"
@@ -1049,14 +1040,14 @@ function AnalysisResult() {
                               updateDraftTask(index, "deadline", event.target.value);
                               updateDraftTask(index, "startDate", event.target.value);
                             }}
-                            className="mt-2 w-full rounded-xl border border-pink-100 px-4 py-2.5 text-gray-700 outline-none focus:border-pink-400"
+                            className="mt-2 w-full rounded-xl border border-gray-200 px-4 py-2.5 text-gray-700 outline-none focus:border-pink-400"
                           />
                         </label>
 
                         <div className="grid grid-cols-2 gap-2">
                           <label className="block text-left">
                             <span className="text-sm font-semibold text-gray-600 flex items-center gap-2">
-                              <FiClock /> Bắt đầu
+                              <FiClock  size={20} /> Bắt đầu
                             </span>
                             <input
                               type="time"
@@ -1064,7 +1055,7 @@ function AnalysisResult() {
                               onChange={(event) =>
                                 updateDraftTask(index, "startTime", event.target.value)
                               }
-                              className="mt-2 w-full rounded-xl border border-pink-100 px-3 py-2.5 text-gray-700 outline-none focus:border-pink-400"
+                              className="mt-2 w-full rounded-xl border border-gray-200 px-3 py-2.5 text-gray-700 outline-none focus:border-pink-400"
                             />
                           </label>
 
@@ -1078,7 +1069,7 @@ function AnalysisResult() {
                               onChange={(event) =>
                                 updateDraftTask(index, "endTime", event.target.value)
                               }
-                              className="mt-2 w-full rounded-xl border border-pink-100 px-3 py-2.5 text-gray-700 outline-none focus:border-pink-400"
+                              className="mt-2 w-full rounded-xl border border-gray-200 px-3 py-2.5 text-gray-700 outline-none focus:border-pink-400"
                             />
                           </label>
                         </div>
@@ -1086,13 +1077,13 @@ function AnalysisResult() {
                     </div>
                   </div>
 
-                  <div className="mt-4 rounded-2xl bg-pink-50 p-4">
+                  <div className="mt-4 rounded-2xl bg-gray-50 p-4">
                       <p className="font-semibold text-gray-900 flex items-center gap-2 mb-2">
-                        <FiList /> Checklist
+                        <FiList  size={20} /> Danh sách bước
                       </p>
                       {steps.length === 0 ? (
                         <p className="text-sm text-gray-500">
-                          Chưa có checklist. Bạn có thể thêm bước nhỏ trước khi import.
+                          Chưa có danh sách bước. Bạn có thể thêm bước nhỏ trước khi import.
                         </p>
                       ) : (
                         <ul className="space-y-2 text-sm text-gray-700">
@@ -1108,7 +1099,7 @@ function AnalysisResult() {
                                     event.target.value
                                   )
                                 }
-                                className="flex-1 rounded-xl border border-pink-100 bg-white px-3 py-2 outline-none focus:border-pink-400"
+                                className="flex-1 rounded-xl border border-gray-200 bg-white px-3 py-2 outline-none focus:border-pink-400"
                               />
                               <button
                                 type="button"
@@ -1128,7 +1119,7 @@ function AnalysisResult() {
                         onClick={() => addDraftChecklistStep(index)}
                         className="mt-3 rounded-xl border border-pink-200 bg-white px-4 py-2 text-sm font-semibold text-pink-600 hover:bg-pink-100"
                       >
-                        Thêm checklist
+                        Thêm danh sách bước
                       </button>
                     </div>
                 </div>
@@ -1149,8 +1140,8 @@ function AnalysisResult() {
           className="mt-6 w-full bg-green-500 hover:bg-green-600 text-white py-4 rounded-2xl font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {importing
-            ? "Đang import task..."
-            : `Import ${selectedImportTasks.length} task vào Calendar & Task List`}
+            ? "Đang import công việc..."
+            : `Import ${selectedImportTasks.length} công việc vào Lịch & Danh sách công việc`}
         </button>
       </SectionCard>
     </div>
@@ -1182,7 +1173,7 @@ function SectionCard({ title, eyebrow, children }) {
 
 function InfoPill({ label, value }) {
   return (
-    <div className="rounded-2xl border border-pink-100 bg-pink-50 px-4 py-3">
+    <div className="rounded-2xl border border-gray-200 bg-pink-50 px-4 py-3">
       <p className="text-gray-500">{label}</p>
       <p className="font-semibold text-gray-900 mt-1">{value || "Chưa rõ"}</p>
     </div>
@@ -1213,7 +1204,7 @@ function ListBlock({ title, items, emptyText }) {
 
 function ChartPanel({ title, subtitle, children }) {
   return (
-    <div className="rounded-2xl border border-pink-100 p-4">
+    <div className="rounded-2xl border border-gray-200 p-4">
       <div className="mb-4">
         <h3 className="font-bold text-lg">{title}</h3>
         {subtitle && <p className="text-sm text-gray-500">{subtitle}</p>}
@@ -1225,7 +1216,7 @@ function ChartPanel({ title, subtitle, children }) {
 
 function DataDetailPanel({ title, items }) {
   return (
-    <div className="rounded-2xl border border-pink-100 p-4">
+    <div className="rounded-2xl border border-gray-200 p-4">
       <h3 className="font-bold text-lg mb-3">{title}</h3>
       {items.length === 0 ? (
         <p className="text-gray-500">Chưa phát hiện điểm đáng chú ý.</p>

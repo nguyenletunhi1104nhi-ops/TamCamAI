@@ -1,4 +1,4 @@
-import { AlertTriangle, Bot, Plus, Send, Square, Trash2, Upload, History, Lightbulb } from "lucide-react";
+import { AlertTriangle, Plus, Send, Square, Trash2, Upload, History, Lightbulb } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import TaskSyncError from "../../../components/task/TaskSyncError";
@@ -15,15 +15,12 @@ export function ChatHeader({
   return (
     <>
     <div className="chat-toolbar px-4 sm:px-6 py-3 border-b border-gray-100 flex items-center justify-between gap-3">
-      <div className="flex min-w-0 items-center gap-2">
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-pink-500 text-white"><Bot size={19} aria-hidden="true" /></span>
-        <div className="min-w-0">
+      <div className="min-w-0">
           <h2 className="text-sm font-semibold text-gray-900">TamCam AI</h2>
 
           <p className="mt-0.5 text-xs text-gray-500 truncate">
             {loadingTasks ? "Đang tải công việc..." : tasksError ? "Chưa đồng bộ được công việc" : taskCount === 0 ? "Bạn chưa có công việc nào" : `Đã kết nối ${taskCount} công việc`}
           </p>
-        </div>
       </div>
 
       <div className="flex items-center gap-2 flex-shrink-0">

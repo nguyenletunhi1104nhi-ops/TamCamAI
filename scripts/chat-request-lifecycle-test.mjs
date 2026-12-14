@@ -66,10 +66,10 @@ globalThis.fetch = (url, options) => {
   return pending.promise; // Intentionally ignores abort, testing late-response rejection by the component.
 };
 const firestore = {
-  collection: (_db, name) => ({ name }), doc: (_db, name, id) => ({ name, id }), where: () => ({}), query: ref => ref,
+  collection: (_db, name) => ({ name }), doc: (_db, name, id) => ({ name, id }), where: () => ({}), query: ref => ref, limit: () => ({}), startAfter: () => ({}),
   serverTimestamp: () => "server-time", addDoc: async () => ({ id: "new-conversation" }), deleteDoc: async () => {},
-  getDoc: async () => ({ exists: () => true, data: () => ({ settings: {} }) }),
-  getDocs: async ref => ref.name === 'chatConversations' && heldHistory ? heldHistory.promise : ref.name === 'documents' && heldDocuments ? heldDocuments.promise : ({ docs: ref.name === "chatConversations" ? ["a", "b"].map(id => ({ id, data: () => ({ title: `Conversation ${id.toUpperCase()}`, messages: [{ id: `welcome-${id}`, role: "assistant", content: `Welcome ${id}` }] }) })) : [] }),
+  getDoc: async ref => ({ id: ref.id, exists: () => ref.name !== 'chatConversations' || ['a', 'b'].includes(ref.id), data: () => ({ userId: auth.currentUser.uid, settings: {} }) }),
+  getDocs: async ref => ref.name === 'chatConversations' && heldHistory ? heldHistory.promise : ref.name === 'documents' && heldDocuments ? heldDocuments.promise : ({ docs: ref.name === "chatConversations" ? ["a", "b"].map(id => ({ id, data: () => ({ userId: auth.currentUser.uid, title: `Conversation ${id.toUpperCase()}`, messages: [{ id: `welcome-${id}`, role: "assistant", content: `Welcome ${id}` }] }) })) : [] }),
   updateDoc: async (ref, payload) => { writes.push({ id: ref.id, payload }); if (failPersistence) throw new Error("fixture database error"); },
   setDoc: async (ref, payload) => { writes.push({ id: ref.id, payload }); if (failPersistence) throw new Error("fixture database error"); },
 };
@@ -135,7 +135,7 @@ async function unmount() { await act(async () => { renderer.unmount(); await tic
 try {
   heldHistory = defer(); await mount(); await input('Ngày mai tôi có lịch gì?');
   assert.equal(button('Gửi tin nhắn').props.disabled, true);
-  await act(async () => { heldHistory.resolve({docs:[{id:'a',data:()=>({title:'Delayed history',messages:[{id:'welcome-a',role:'assistant',content:'Welcome a'}]})}]}); await tick(); });
+  await act(async () => { heldHistory.resolve({docs:[{id:'a',data:()=>({userId:auth.currentUser.uid,title:'Delayed history',messages:[{id:'welcome-a',role:'assistant',content:'Welcome a'}]})}]}); await tick(); });
   assert.equal(renderer.root.findByType('textarea').props.value, 'Ngày mai tôi có lịch gì?');
   assert.equal(button('Gửi tin nhắn').props.disabled, false);heldHistory=null;await unmount();
   console.log('PASS actual Chat preserves text typed while remote conversation history is restoring');

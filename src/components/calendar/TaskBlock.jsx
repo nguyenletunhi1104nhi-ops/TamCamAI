@@ -90,7 +90,7 @@ function TaskBlock({ event, highlighted = false, dayCount = 7, onOpenEvent }) {
       </h4>
 
       <p className="text-xs mt-1 text-gray-700">
-        {event.start} - {event.end}
+        {event.allDay ? "Cả ngày" : `${event.start} - ${event.end}`}
       </p>
 
       {event.hasConflict && (

@@ -4,7 +4,7 @@ function GridLines({ currentWeek, dayCount = 7, onCreate }) {
   return (
     <div className="absolute inset-0 grid" style={{ gridTemplateColumns: `repeat(${dayCount}, minmax(0,1fr))` }}>
       {Array.from({ length: dayCount }).map((_, dayIndex) => (
-        <div key={dayIndex} className="border-r border-pink-100">
+        <div key={dayIndex} className="border-r border-gray-200">
           {Array.from({ length: 24 }).map((_, hourIndex) => {
             const date = new Date(currentWeek);
             date.setDate(date.getDate() + dayIndex);

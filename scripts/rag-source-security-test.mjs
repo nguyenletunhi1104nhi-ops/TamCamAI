@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
-import vm from "node:vm";
+import { createRequire } from "node:module";
+import { parseDocument } from "../server/utils/documentParser.js";
 import { sourcePreview, createDocumentSourceHandler, retrieveOwnedDocumentChunks } from "../server/utils/documentSources.js";
 import { buildSelectiveChatContext } from "../src/utils/productivityContext.js";
 import { evidenceSources } from "../src/utils/responseProvenance.js";
@@ -36,15 +37,12 @@ const server = await fs.readFile("server/index.js", "utf8");
 assert.match(server, /app\.post\("\/api\/documents\/source", requireFirebaseRequest/);
 console.log("PASS authenticated source handler, identical denied/missing response, no-store and safe errors");
 
-const extractFunction = server.slice(server.indexOf("async function extractText(file)"), server.indexOf('\napp.get("/",'));
-const extractText = vm.runInNewContext(`${extractFunction}\nextractText`, {
-  getFileExtension: file => file.extension, isPlainTextFile: extension => extension === "txt",
-  extractPptxText: async () => "", PDFParse: class { async getText() { return { text: "" }; } async destroy() {} },
-});
-assert.equal(await extractText({ extension: "unsupported", originalname: "private-file.bin" }), "");
-assert.equal(await extractText({ extension: "pptx" }), "");
-assert.equal(await extractText({ extension: "pdf" }), "");
-assert.equal(await extractText({ extension: "txt", buffer: Buffer.from("Actual source content") }), "Actual source content");
+await assert.rejects(async () => parseDocument({ originalname: "private-file.bin", buffer: Buffer.from("unsupported") }), { code: "DOCUMENT_TYPE" });
+const JSZip = createRequire(new URL("../server/package.json", import.meta.url))("jszip");
+const slide = new JSZip(); slide.file("ppt/slides/slide1.xml", '<p:sld><p:pic/></p:sld>');
+assert.equal((await parseDocument({ originalname: "scan.pptx", buffer: await slide.generateAsync({ type: "nodebuffer" }) })).text, "");
+assert.equal((await parseDocument({ originalname: "scan.pdf", buffer: await fs.readFile("scripts/fixtures/phase12-documents/scan-no-text.pdf") })).text.trim(), "");
+assert.equal((await parseDocument({ originalname: "source.txt", buffer: Buffer.from("Actual source content") })).text, "Actual source content");
 assert.match(server, /if \(!String\(text \|\| ""\)\.trim\(\)\)/);
 assert.match(server, /res\.status\(422\)/);
 console.log("PASS extraction: unsupported, image-only slides and empty PDF do not become synthetic document evidence");

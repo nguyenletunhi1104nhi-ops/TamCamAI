@@ -1,4 +1,5 @@
 import { uiLabel } from "../../utils/uiLabels";
+import SectionHeader from "../../components/ui/SectionHeader";
 import { useMemo } from "react";
 import {
   Bar,
@@ -199,28 +200,28 @@ function Analytics() {
           <MetricCard
             title="Tỷ lệ hoàn thành"
             value={`${data.completionRate}%`}
-            note={`${data.completed}/${data.total} task đã xong`}
+            note={`${data.completed}/${data.eligibleTotal} công việc đã xong (không tính việc đã hủy)`}
             icon={CheckCircle2}
             tone="pink"
           />
           <MetricCard
             title="Đang thực hiện"
             value={data.active}
-            note={`${data.dueThisWeek} task cần chú ý trong 7 ngày tới`}
+            note={`${data.dueThisWeek} công việc cần chú ý trong 7 ngày tới`}
             icon={Clock3}
             tone="orange"
           />
           <MetricCard
             title="Quá hạn"
             value={data.overdue}
-            note={data.overdue > 0 ? "Cần xử lý trước khi thêm việc mới" : "Chưa có task quá hạn"}
+            note={data.overdue > 0 ? "Cần xử lý trước khi thêm việc mới" : "Chưa có công việc quá hạn"}
             icon={AlertTriangle}
             tone="purple"
           />
           <MetricCard
             title="Rủi ro tuần tới"
             value={`${data.riskScore}%`}
-            note={`${data.unscheduled} task chưa có lịch`}
+            note={`${data.unscheduled} công việc chưa có lịch`}
             icon={TrendingUp}
             tone="green"
           />
@@ -228,7 +229,7 @@ function Analytics() {
 
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
           <div className="ui-panel">
-            <h2 className="text-lg font-semibold mb-6">Khối lượng 7 ngày tới</h2>
+            <SectionHeader title="Khối lượng 7 ngày tới" />
             <div className="h-[280px]">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={data.nextSevenDays}>
@@ -244,7 +245,7 @@ function Analytics() {
           </div>
 
           <div className="ui-panel">
-            <h2 className="text-lg font-semibold mb-6">Phân bổ task theo danh mục</h2>
+            <SectionHeader title="Phân bổ công việc theo danh mục" />
             <div className="h-[280px]">
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
@@ -268,7 +269,7 @@ function Analytics() {
         </div>
 
         <div className="ui-panel">
-          <h2 className="text-lg font-semibold mb-5">Hiệu suất theo mức độ ưu tiên</h2>
+          <SectionHeader title="Hiệu suất theo mức độ ưu tiên" />
           <div className="space-y-5">
             {data.priorityData.map((item) => (
               <div key={item.label} className="grid grid-cols-[100px_1fr_60px] items-center gap-4">
@@ -288,9 +289,9 @@ function Analytics() {
 
       <aside className="space-y-6">
         <div className="ui-panel">
-          <h2 className="text-lg font-semibold mb-5">Tổng quan</h2>
+          <SectionHeader title="Tổng quan" />
           <div className="space-y-4 text-sm">
-            <p className="flex justify-between gap-4"><span>Tổng số task</span><b>{data.total}</b></p>
+            <p className="flex justify-between gap-4"><span>Tổng số công việc</span><b>{data.total}</b></p>
             <p className="flex justify-between gap-4"><span>Đã hoàn thành</span><b>{data.completed}</b></p>
             <p className="flex justify-between gap-4"><span>Đang xử lý</span><b>{data.active}</b></p>
             <p className="flex justify-between gap-4"><span>Quá hạn</span><b>{data.overdue}</b></p>
@@ -301,26 +302,26 @@ function Analytics() {
         <div className="ui-panel">
           <div className="flex items-center gap-2 mb-5">
             <Target size={20} className="text-pink-500" />
-            <h2 className="text-lg font-semibold">AI Insight</h2>
+            <h2 className="text-lg font-semibold">Nhận xét dữ liệu</h2>
           </div>
 
           <div className="space-y-4 text-gray-700 leading-7">
             <p>{data.insight}</p>
             {data.riskiestCategory && (
               <p>
-                Danh mục rủi ro nhất là <b>{data.riskiestCategory[0]}</b> với{" "}
-                <b>{data.riskiestCategory[1]}</b> task quá hạn.
+                Danh mục rủi ro nhất là <b>{uiLabel(data.riskiestCategory[0])}</b> với{" "}
+                <b>{data.riskiestCategory[1]}</b> công việc quá hạn.
               </p>
             )}
             {data.overloadedDays.length > 0 && (
               <p>
-                Có {data.overloadedDays.length} ngày đang quá tải. Nên dời bớt task
+                Có {data.overloadedDays.length} ngày đang quá tải. Nên dời bớt công việc
                 sang ngày nhẹ hơn.
               </p>
             )}
             {data.unscheduled > 0 && (
               <p>
-                Có {data.unscheduled} task chưa có lịch, nên xếp ngày/giờ để hệ thống
+                Có {data.unscheduled} công việc chưa có lịch, nên xếp ngày/giờ để hệ thống
                 nhắc đúng lúc.
               </p>
             )}
@@ -334,7 +335,7 @@ function Analytics() {
           </div>
           <p className="text-gray-700 leading-7">
             Mức rủi ro hiện tại là <b>{data.riskScore}%</b>. Chỉ số này tăng khi có
-            task quá hạn, task ưu tiên cao sắp đến hạn, ngày bị quá tải hoặc task
+            công việc quá hạn, công việc ưu tiên cao sắp đến hạn, ngày bị quá tải hoặc công việc
             chưa được xếp lịch.
           </p>
         </div>

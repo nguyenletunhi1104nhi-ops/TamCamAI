@@ -1,3 +1,4 @@
+import { dailySchedule } from "../../utils/dailySchedule";
 import { useMemo, useState } from "react";
 import { AlertTriangle, CalendarCheck, Clock, Sparkles } from "lucide-react";
 import { doc, serverTimestamp, updateDoc } from "firebase/firestore";
@@ -94,7 +95,8 @@ function formatDateLabel(dateString) {
 function RightSidebar({ tasks = [], events = [], currentWeek, selectedDate, onSelectDate, view = "week" }) {
   const [applying, setApplying] = useState(false);
   const suggestion = useMemo(
-    () => buildScheduleSuggestion([...tasks, ...events.map((event) => ({ ...event, id: `event:${event.id}`, sourceType: "calendarEvent" }))], currentWeek),
+    () => buildScheduleSuggestion(getWeekDates(currentWeek).flatMap(date => dailySchedule(date, tasks, events, { scheduledOnly: true })
+      .map(item => ({ ...item, startDate: date, id: item.sourceType === "calendarEvent" ? `event:${item.id}:${date}` : item.id }))), currentWeek),
     [tasks, events, currentWeek]
   );
 
@@ -125,7 +127,7 @@ function RightSidebar({ tasks = [], events = [], currentWeek, selectedDate, onSe
 
       <section className="ui-panel space-y-4" aria-label="Ưu tiên và tiến độ trong ngày">
         <PriorityCard tasks={tasks} selectedDate={selectedDate} embedded />
-        <div className="border-t border-pink-100 pt-4"><ProgressCard tasks={tasks} selectedDate={selectedDate} embedded /></div>
+        <div className="border-t border-gray-200 pt-4"><ProgressCard tasks={tasks} selectedDate={selectedDate} embedded /></div>
       </section>
 
       <div className="ui-panel">
@@ -166,7 +168,7 @@ function RightSidebar({ tasks = [], events = [], currentWeek, selectedDate, onSe
             </div>
 
             {suggestion.slot && suggestion.taskToMove.sourceType !== "calendarEvent" ? (
-              <div className="rounded-2xl bg-pink-50 border border-pink-100 p-4">
+              <div className="rounded-2xl bg-gray-50 border border-gray-200 p-4">
                 <div className="flex gap-3">
                   <Clock className="text-pink-500 shrink-0" size={20} />
                   <div className="min-w-0">

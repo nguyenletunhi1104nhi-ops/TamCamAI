@@ -1,3 +1,4 @@
+import Button from "../Button/Button";
 import { updateUserTask } from "../../services/taskMutations";
 import { isTaskCompleted } from "../../utils/taskState";
 import { useState } from "react";
@@ -70,21 +71,21 @@ function ActionButtons({ task }) {
   };
 
   return (
-    <div className="flex justify-end gap-4 pt-4 border-t border-pink-100">
-      <button
+    <div className="flex flex-wrap justify-end gap-3 pt-4 border-t border-gray-200">
+      <Button
         type="button"
         onClick={() => navigate(`/task/${task.id}/edit`)}
-        className="flex items-center gap-2 px-5 py-3 rounded-2xl bg-white border border-pink-200 hover:bg-pink-50 transition"
+        variant="secondary"
       >
         <Pencil size={18} />
         Chỉnh sửa
-      </button>
+      </Button>
 
-      <button
+      <Button
         type="button"
         onClick={handleComplete}
         disabled={completing || isTaskCompleted(task)}
-        className="flex items-center gap-2 px-5 py-3 rounded-2xl bg-green-500 text-white hover:bg-green-600 transition disabled:opacity-50 disabled:cursor-not-allowed"
+        variant="primary"
       >
         <CheckCircle2 size={18} />
 
@@ -93,18 +94,18 @@ function ActionButtons({ task }) {
           : completing
           ? "Đang cập nhật..."
           : "Hoàn thành"}
-      </button>
+      </Button>
 
-      <button
+      <Button
         type="button"
         onClick={handleDelete}
         disabled={deleting}
-        className="flex items-center gap-2 px-5 py-3 rounded-2xl bg-red-500 text-white hover:bg-red-600 transition disabled:opacity-50 disabled:cursor-not-allowed"
+        variant="danger"
       >
         <Trash2 size={18} />
 
         {deleting ? "Đang xóa..." : "Xóa"}
-      </button>
+      </Button>
     </div>
   );
 }

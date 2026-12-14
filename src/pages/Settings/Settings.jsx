@@ -1,19 +1,13 @@
+import SectionHeader from "../../components/ui/SectionHeader";
+import { uiLabel } from "../../utils/uiLabels";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { doc, onSnapshot, serverTimestamp, setDoc } from "firebase/firestore";
 import { onAuthStateChanged, signOut } from "firebase/auth";
-import {
-  FiBell,
-  FiClock,
-  FiDatabase,
-  FiLogOut,
-  FiMoon,
-  FiSave,
-  FiShield,
-  FiTrash2,
-} from "react-icons/fi";
+import { Bell as FiBell, Clock3 as FiClock, Database as FiDatabase, LogOut as FiLogOut, Moon as FiMoon, Save as FiSave, Shield as FiShield, Trash2 as FiTrash2 } from "lucide-react";
 
 import { auth, db } from "../../firebase/firebase";
+import { clearPersonalChatStorage } from "../../utils/personalChatStorage.js";
 
 const defaultSettings = {
   defaultReminder: "Trước 30 phút",
@@ -127,15 +121,22 @@ function Settings() {
   }
 
   function handleClearLocalData() {
+    const uid = user?.uid;
+    if (!uid || auth.currentUser?.uid !== uid) return;
     const confirmed = window.confirm(
-      "Bạn muốn xóa lịch sử chat/file lưu cục bộ trên trình duyệt này?"
+      "Xóa bản lưu trò chuyện, tài liệu và phản hồi của tài khoản này trên trình duyệt? Dữ liệu trên máy chủ và tài khoản khác sẽ được giữ nguyên."
     );
 
     if (!confirmed) return;
-
-    localStorage.removeItem("tamcam-chat-conversations");
-    localStorage.removeItem("tamcam-chat-documents");
-    alert("Đã xóa dữ liệu cục bộ trên trình duyệt.");
+    if (auth.currentUser?.uid !== uid) return;
+    try {
+      const result = clearPersonalChatStorage(uid, localStorage);
+      alert(result.ok
+        ? "Đã xóa bản lưu cục bộ của tài khoản này. Dữ liệu trên máy chủ vẫn được giữ nguyên."
+        : "Chưa thể xóa hết bản lưu cục bộ. Hãy kiểm tra quyền lưu trữ của trình duyệt rồi thử lại.");
+    } catch {
+      alert("Không thể truy cập bộ nhớ trình duyệt để xóa bản lưu cục bộ.");
+    }
   }
 
   async function handleLogout() {
@@ -161,18 +162,18 @@ function Settings() {
     <div className="ui-stack">
       <div>
         <p className="text-gray-500">
-          Quản lý cách TamCam AI nhắc việc, tạo task và lưu dữ liệu của bạn
+          Quản lý cách TamCam AI nhắc việc, tạo công việc và lưu dữ liệu của bạn
         </p>
       </div>
 
       <section className="ui-panel">
-        <div className="flex items-start justify-between gap-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-start gap-4">
-            <SettingIcon icon={<FiBell />} />
+            <span className="ui-section-header__icon" aria-hidden="true"><FiBell size={20} /></span>
             <div>
               <h2 className="text-lg font-semibold">Thông báo</h2>
               <p className="text-gray-500 mt-1">
-                Nhận nhắc nhở khi task sắp đến giờ hoặc có deadline quan trọng, trong khi bạn đang mở ứng dụng.
+                Nhận nhắc nhở khi công việc sắp đến giờ hoặc có hạn hoàn thành quan trọng, trong khi bạn đang mở ứng dụng.
               </p>
               <p className="text-sm mt-3">
                 Trạng thái:{" "}
@@ -203,9 +204,9 @@ function Settings() {
 
       <section className="grid grid-cols-1 xl:grid-cols-2 gap-6">
         <SettingCard
-          icon={<FiClock />}
-          title="Mặc định khi tạo task"
-          description="Áp dụng cho task được tạo từ chat hoặc tài liệu khi người dùng chưa nói rõ."
+          icon={<FiClock  size={20} />}
+          title="Mặc định khi tạo công việc"
+          description="Áp dụng cho công việc được tạo từ trò chuyện hoặc tài liệu khi người dùng chưa nói rõ."
         >
           <SettingSelect
             label="Nhắc trước"
@@ -237,12 +238,12 @@ function Settings() {
         </SettingCard>
 
         <SettingCard
-          icon={<FiShield />}
+          icon={<FiShield  size={20} />}
           title="Hành vi AI"
           description="Giữ TamCam AI ở chế độ an toàn: AI đề xuất trước, bạn xác nhận rồi mới tạo."
         >
           <SettingSelect
-            label="Khi AI muốn tạo task"
+            label="Khi AI muốn tạo công việc"
             value={settings.aiConfirmationMode}
             onChange={(event) =>
               updateSetting("aiConfirmationMode", event.target.value)
@@ -254,7 +255,7 @@ function Settings() {
             ]}
           />
           <SettingToggle
-            label="Rút gọn tên task dài"
+            label="Rút gọn tên công việc dài"
             checked={settings.compactTaskTitle}
             onChange={(value) => updateSetting("compactTaskTitle", value)}
           />
@@ -266,7 +267,7 @@ function Settings() {
         </SettingCard>
 
         <SettingCard
-          icon={<FiMoon />}
+          icon={<FiMoon  size={20} />}
           title="Giao diện"
           description="Tuỳ chọn giao diện cho trải nghiệm sử dụng hằng ngày."
         >
@@ -279,16 +280,16 @@ function Settings() {
         </SettingCard>
 
         <SettingCard
-          icon={<FiDatabase />}
+          icon={<FiDatabase  size={20} />}
           title="Dữ liệu cục bộ"
-          description="Chỉ xóa lịch sử chat/file đang lưu trên trình duyệt này, không xóa Firebase."
+          description="Chỉ xóa lịch sử trò chuyện/tệp đang lưu trên trình duyệt này, không xóa Firebase."
         >
           <button
             type="button"
             onClick={handleClearLocalData}
             className="flex items-center justify-center gap-2 border border-pink-200 text-pink-500 hover:bg-pink-50 px-5 py-3 rounded-2xl font-semibold transition"
           >
-            <FiTrash2 />
+            <FiTrash2  size={20} />
             Xóa dữ liệu cục bộ
           </button>
         </SettingCard>
@@ -301,7 +302,7 @@ function Settings() {
           disabled={saving}
           className="flex items-center justify-center gap-2 bg-pink-500 hover:bg-pink-600 text-white px-8 py-4 rounded-2xl font-semibold disabled:opacity-60"
         >
-          <FiSave />
+          <FiSave  size={20} />
           {saving ? "Đang lưu..." : "Lưu cài đặt"}
         </button>
 
@@ -311,7 +312,7 @@ function Settings() {
           disabled={loggingOut}
           className="flex items-center justify-center gap-2 border border-red-200 bg-red-50 text-red-500 hover:bg-red-100 px-8 py-4 rounded-2xl font-semibold disabled:opacity-60"
         >
-          <FiLogOut />
+          <FiLogOut  size={20} />
           {loggingOut ? "Đang đăng xuất..." : "Đăng xuất"}
         </button>
       </section>
@@ -319,24 +320,10 @@ function Settings() {
   );
 }
 
-function SettingIcon({ icon }) {
-  return (
-    <div className="w-12 h-12 rounded-2xl bg-pink-50 text-pink-500 flex items-center justify-center text-xl">
-      {icon}
-    </div>
-  );
-}
-
 function SettingCard({ icon, title, description, children }) {
   return (
     <section className="ui-panel">
-      <div className="flex items-start gap-4">
-        <SettingIcon icon={icon} />
-        <div className="min-w-0">
-          <h2 className="text-lg font-semibold">{title}</h2>
-          <p className="text-gray-500 mt-1 leading-6">{description}</p>
-        </div>
-      </div>
+      <SectionHeader title={title} description={description} icon={icon} />
       <div className="mt-6 space-y-5">{children}</div>
     </section>
   );
@@ -349,7 +336,7 @@ function SettingSelect({ label, value, onChange, options }) {
       <select
         value={value}
         onChange={onChange}
-        className="w-full border border-pink-100 rounded-2xl px-4 py-3 outline-none focus:border-pink-400 bg-white"
+        className="w-full border border-gray-200 rounded-2xl px-4 py-3 outline-none focus:border-pink-400 bg-white"
       >
         {options.map((option) => {
           const optionValue = Array.isArray(option) ? option[0] : option;
@@ -357,7 +344,7 @@ function SettingSelect({ label, value, onChange, options }) {
 
           return (
             <option key={optionValue} value={optionValue}>
-              {optionLabel}
+              {uiLabel(optionLabel)}
             </option>
           );
         })}
@@ -371,7 +358,7 @@ function SettingToggle({ label, checked, onChange }) {
     <button
       type="button"
       onClick={() => onChange(!checked)}
-      className="w-full flex items-center justify-between gap-4 border border-pink-100 rounded-2xl px-4 py-3 hover:bg-pink-50 transition"
+      className="w-full flex items-center justify-between gap-4 border border-gray-200 rounded-2xl px-4 py-3 hover:bg-pink-50 transition"
     >
       <span className="font-semibold text-gray-700">{label}</span>
       <span

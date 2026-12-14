@@ -20,19 +20,11 @@ function UploadButton({ file }) {
     const rawMessage = String(error?.message || "").trim();
 
     if (isProductionPage && isCallingLocalApi) {
-      return [
-        "Upload đang lỗi vì bản web production đang gọi API local.",
-        `API hiện tại: ${apiBaseUrl}`,
-        "Bạn cần deploy Node/Express server lên một URL public, set VITE_API_BASE_URL bằng URL đó, build lại frontend rồi deploy lại Firebase Hosting.",
-      ].join("\n");
+      return "Chưa kết nối được dịch vụ xử lý tài liệu. Vui lòng thử lại sau.";
     }
 
     if (/failed to fetch|fetch failed|networkerror|load failed/i.test(rawMessage)) {
-      return [
-        "Không kết nối được tới server phân tích tài liệu.",
-        `API hiện tại: ${apiBaseUrl}`,
-        "Bạn kiểm tra Node/Express server đã deploy chưa, CORS đã cho phép domain Firebase chưa, và endpoint /api/health có mở được không.",
-      ].join("\n");
+      return "Không kết nối được dịch vụ phân tích tài liệu. Kiểm tra kết nối mạng và thử lại.";
     }
 
     return rawMessage || "Không thể phân tích tài liệu.";
@@ -68,7 +60,6 @@ function UploadButton({ file }) {
         source: "upload-document",
       });
 
-      console.log("Analyze document result:", data);
 
       navigate("/analysis-result", {
         state: {

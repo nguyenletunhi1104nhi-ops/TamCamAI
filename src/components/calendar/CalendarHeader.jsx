@@ -16,7 +16,7 @@ function CalendarHeader({ currentWeek, selectedDate = currentWeek, view = "week"
       ? `${monthFormat.format(currentWeek)} – ${monthFormat.format(end)}` : monthFormat.format(currentWeek);
   const compactTitle = view === "day" ? selectedDate.toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric" }) : view === "month" ? `Tháng ${selectedDate.getMonth() + 1}/${selectedDate.getFullYear()}` : `${currentWeek.getDate()}/${currentWeek.getMonth() + 1} – ${end.getDate()}/${end.getMonth() + 1}`;
   const unit = view === "day" ? "Ngày" : view === "month" ? "Tháng" : "Tuần";
-  return <div className="calendar-toolbar border-b border-pink-100 p-5 space-y-4" data-view={view}>
+  return <div className="calendar-toolbar border-b border-gray-200 p-5 space-y-4" data-view={view}>
     <div className="calendar-toolbar-main flex flex-wrap items-center gap-3">
       <h2 className="mr-auto text-lg font-semibold capitalize" aria-live="polite"><span className="calendar-title-full">{monthTitle}</span><span className="calendar-title-short">{compactTitle}</span></h2>
       <button type="button" className="calendar-mobile-month" onClick={() => chooseView(view === "month" ? "day" : "month")} aria-label={view === "month" ? "Xem ngày đã chọn" : "Xem lịch tháng"}><ChevronLeft size={18} />Tháng {selectedDate.getMonth() + 1}</button>

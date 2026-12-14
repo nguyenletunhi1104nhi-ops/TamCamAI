@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { FiUploadCloud } from "react-icons/fi";
+import { CloudUpload as FiUploadCloud } from "lucide-react";
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 
@@ -12,7 +12,7 @@ function DropZone({ onFileSelect }) {
     if (!file) return false;
 
     if (file.size > MAX_FILE_SIZE) {
-      setError("Dung lượng file tối đa là 10 MB.");
+      setError("Dung lượng tệp tối đa là 10 MB.");
       return false;
     }
 
@@ -61,10 +61,10 @@ function DropZone({ onFileSelect }) {
           onChange={(event) => selectFile(event.target.files?.[0])}
         />
 
-        <FiUploadCloud className="text-7xl text-pink-500 mx-auto mb-5" />
+        <FiUploadCloud className="text-7xl text-pink-500 mx-auto mb-5"  size={40} />
 
         <h2 className="text-lg font-semibold">
-          {dragging ? "Thả file tại đây" : "Kéo & thả file vào đây"}
+          {dragging ? "Thả tệp tại đây" : "Kéo & thả tệp vào đây"}
         </h2>
 
         <p className="text-gray-500 mt-3">hoặc</p>
@@ -73,11 +73,11 @@ function DropZone({ onFileSelect }) {
           type="button"
           className="ui-button ui-button--primary mt-4"
         >
-          Chọn file từ máy
+          Chọn tệp từ máy
         </button>
 
         <p className="text-sm text-gray-500 mt-6">
-          Hỗ trợ mỗi file tối đa 10MB. TamCam AI đọc tốt PDF, DOCX, TXT, Excel, CSV và file văn bản.
+          Hỗ trợ mỗi tệp tối đa 10MB. TamCam AI đọc tốt PDF, DOCX, TXT, Excel, CSV và tệp văn bản.
         </p>
       </div>
 

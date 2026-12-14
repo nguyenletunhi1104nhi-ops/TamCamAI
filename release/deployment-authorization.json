@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-15",
+  "authorization": "User explicitly requested acceptdeploy for verified TamCamAI candidate",
+  "candidateCodeDigest": "8e6f5b500c7cba8fda5b94809d220ce683976e071b720e7329a7f32bc457dc99",
+  "scope": "Existing staging then existing production services and Hosting; retain pink UI/GPT-4o; group features disabled",
+  "notAuthorized": "No Rules expansion, migrations, new paid resources or paid model benchmark"
+}

@@ -1,10 +1,11 @@
 import { NavLink, Link, useNavigate } from "react-router-dom";
 import { signOut } from "firebase/auth";
-import { LayoutDashboard, ListTodo, CalendarDays, FileUp, MessageCircle, ChartNoAxesCombined, UserRound, Plus, LogOut, Settings, Activity, X } from "lucide-react";
+import { LayoutDashboard, ListTodo, CalendarDays, FileUp, MessageCircle, ChartNoAxesCombined, UserRound, UsersRound, Plus, LogOut, Settings, Activity, X } from "lucide-react";
 import { auth } from "../../firebase/firebase";
 import BrandContents from "../brand/BrandContents";
 import { leaveApp } from "../../utils/welcomeSession";
 import Button from "../Button/Button";
+import { WORKSPACES_ENABLED } from "../../services/workspaceApi";
 
 const menus = [
   { name: "Tổng quan", path: "/dashboard", Icon: LayoutDashboard },
@@ -33,13 +34,14 @@ export default function Sidebar({ open = false, onClose }) {
       </Link>
       <Button to="/create-task" onClick={onClose}><Plus size={18} />Tạo công việc</Button>
       <nav aria-label="Các trang" className="app-nav">
+        {WORKSPACES_ENABLED && <NavLink to="/workspaces" onClick={onClose} className={({ isActive }) => `app-nav__link ${isActive ? "app-nav__link--active" : ""}`}><UsersRound size={19} strokeWidth={1.8} />Nhóm học tập</NavLink>}
         {menus.map(({ name, path, Icon }) => <NavLink key={path} to={path} onClick={onClose}
           className={({ isActive }) => `app-nav__link ${isActive ? "app-nav__link--active" : ""}`}>
           <Icon size={19} strokeWidth={1.8} /><span>{name}</span>
         </NavLink>)}
       </nav>
       <div className="app-sidebar__footer">
-        <div className="rounded-xl bg-pink-50 p-4">
+        <div className="rounded-xl bg-gray-50 p-4">
           <p className="text-sm font-semibold">Một chút tiến bộ mỗi ngày</p>
           <p className="text-xs text-gray-500 mt-1 leading-5">Cùng TamCam sắp xếp việc học và công việc của bạn.</p>
           <Link to="/chat" onClick={onClose} className="inline-flex items-center gap-2 mt-3 text-sm font-semibold text-pink-700">Trò chuyện với AI <MessageCircle size={16} /></Link>

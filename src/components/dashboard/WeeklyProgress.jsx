@@ -1,3 +1,4 @@
+import DashboardSection from "./DashboardSection";
 import { completionDateKey, completionSeries, summarizeTasks } from "../../utils/taskState";
 import {
   LineChart,
@@ -17,20 +18,11 @@ function WeeklyProgress({ tasks = [] }) {
   const undated = summary.completed.filter(task => !completionDateKey(task)).length;
 
   return (
-    <div className="ui-panel">
-      <div className="flex items-start justify-between mb-5">
-        <div>
-          <h2 className="text-lg font-semibold">📈 Tiến độ tuần này</h2>
-          <p className="text-gray-500 mt-2">
-            Bạn đã hoàn thành {completedTotal}/{summary.eligible.length} task
-          </p>
-        </div>
-        <span className="text-pink-500 font-bold text-xl">{percent}%</span>
-      </div>
+    <DashboardSection className="dashboard-progress" title="Tiến độ tuần này" description={`Tổng thể: ${completedTotal}/${summary.eligible.length} công việc đã hoàn thành`} action={<span className="font-bold text-pink-700 text-xl">{percent}%</span>}>
+      <div className="dashboard-chart">
 
-      <div className="h-[220px]">
         <ResponsiveContainer width="100%" height="100%">
-          <LineChart data={data}>
+          <LineChart data={data} margin={{ top: 12, right: 18, bottom: 4, left: 0 }}>
             <defs>
               <linearGradient id="weeklyPink" x1="0" x2="1" y1="0" y2="0">
                 <stop offset="0%" stopColor="#f472b6" />
@@ -38,8 +30,8 @@ function WeeklyProgress({ tasks = [] }) {
               </linearGradient>
             </defs>
             <CartesianGrid stroke="#ffe4ef" vertical={false} />
-            <XAxis dataKey="day" axisLine={false} tickLine={false} />
-            <YAxis allowDecimals={false} axisLine={false} tickLine={false} />
+            <XAxis dataKey="day" axisLine={false} tickLine={false} padding={{ left: 12, right: 12 }} tick={{ fontSize: 12 }} />
+            <YAxis width={28} allowDecimals={false} axisLine={false} tickLine={false} />
             <Tooltip />
             <Line
               type="monotone"
@@ -51,8 +43,8 @@ function WeeklyProgress({ tasks = [] }) {
           </LineChart>
         </ResponsiveContainer>
       </div>
-      {undated > 0 && <p className="mt-2 text-xs text-gray-500">{undated} công việc chưa có ngày hoàn thành, không đưa vào biểu đồ.</p>}
-    </div>
+      <p className="dashboard-chart-note">Theo ngày hoàn thành trong 7 ngày gần nhất.{undated > 0 && ` ${undated} công việc chưa có ngày hoàn thành, không đưa vào biểu đồ.`}</p>
+    </DashboardSection>
   );
 }
 

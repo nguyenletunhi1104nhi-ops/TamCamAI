@@ -1,4 +1,4 @@
-import { observeDatabaseRead } from "./operationalMetrics.js";
+import { readBoundedQuery } from "./boundedFirestoreRead.js";
 import {
   buildMemoryId,
   isExpiredMemory,
@@ -40,14 +40,10 @@ export function createMemoryService({ db, FieldValue, now = () => new Date() }) 
   }
 
   async function listMemories(userId, options = {}) {
-    const snapshot = await observeDatabaseRead(() => collectionRef(userId).get());
+    const memories = await readBoundedQuery(collectionRef(userId), { maxDocuments: 500, maxBytes: 2 * 1024 * 1024 });
     const current = options.now || now();
 
-    return snapshot.docs
-      .map((document) => ({
-        id: document.id,
-        ...document.data(),
-      }))
+    return memories
       .filter((memory) => memory.status !== "inactive")
       .filter((memory) => !isExpiredMemory(memory, current))
       .sort((first, second) => {

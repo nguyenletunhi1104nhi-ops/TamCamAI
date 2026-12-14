@@ -115,6 +115,7 @@ async function load(filename) {
   if (filename.endsWith(".jsx")) source = (await transformWithOxc(source, filename, { jsx: { runtime: "automatic" } })).code;
   const module = new vm.SourceTextModule(filename.endsWith(".json") ? `export default ${source}` : source, { identifier: filename }); modules.set(filename, module);
   const linked = module.link(async (specifier, parent) => {
+    if (specifier.startsWith("node:")) return synthetic(specifier, await import(specifier));
     if (mocks[specifier]) return synthetic(specifier, mocks[specifier]);
     if (specifier.endsWith(".css")) return synthetic(specifier, {});
     if (specifier.endsWith("/firebase/firebase")) return synthetic("firebase", { auth, db: {} });

@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { FiArrowLeft } from "react-icons/fi";
+import { ArrowLeft as FiArrowLeft } from "lucide-react";
 
 function TaskHeader({ task }) {
   const priorityStyle = {
@@ -15,12 +15,12 @@ function TaskHeader({ task }) {
   };
 
   return (
-    <div className="border-b border-pink-100 pb-6">
+    <div className="border-b border-gray-200 pb-6">
       <Link
         to="/tasks"
         className="inline-flex items-center gap-2 text-gray-500 hover:text-pink-500 mb-6"
       >
-        <FiArrowLeft />
+        <FiArrowLeft  size={20} />
         Quay lại
       </Link>
 

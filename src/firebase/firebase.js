@@ -3,6 +3,7 @@ import { initializeAuth, indexedDBLocalPersistence, browserLocalPersistence } fr
 import { getFirestore } from "firebase/firestore";
 import { getStorage } from "firebase/storage";
 import { getAnalytics, isSupported } from "firebase/analytics";
+import { isWorkspaceInvitationEntry } from "../utils/workspacePrivacy";
 
 const defaultFirebaseConfig = {
   apiKey: "AIzaSyAyYjhvlizi7WvdbPtSJfNdUB6RDazX_b0",
@@ -30,8 +31,9 @@ export const auth = initializeAuth(app, {
 export const db = getFirestore(app);
 export const storage = getStorage(app);
 
+const privateInvitationEntry = isWorkspaceInvitationEntry(globalThis.location);
 export const analyticsPromise = isSupported().then((supported) =>
-  supported && firebaseConfig.measurementId ? getAnalytics(app) : null
+  supported && firebaseConfig.measurementId && !privateInvitationEntry ? getAnalytics(app) : null
 );
 
 export default app;

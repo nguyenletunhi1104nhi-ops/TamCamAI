@@ -1,12 +1,4 @@
-function UploadHeader() {
-  return (
-    <div>
-      <h2 className="text-lg font-semibold">Phân tích tài liệu</h2>
-      <p className="text-gray-500 mt-2">
-        Tải tài liệu lên để AI phân tích, hiểu nội dung và tạo nhiệm vụ tự động.
-      </p>
-    </div>
-  );
+import SectionHeader from "../ui/SectionHeader";
+export default function UploadHeader() {
+  return <SectionHeader title="Phân tích tài liệu" description="Tải tài liệu để AI phân tích và đề xuất công việc. Bạn duyệt trước khi tạo." />;
 }
-
-export default UploadHeader;

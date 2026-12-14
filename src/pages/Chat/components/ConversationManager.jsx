@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Pencil, Trash2, X } from "lucide-react";
 
-export function ConversationManager({ conversations, activeId, onSelect, onClose, onRename, onDelete, onClear, loading, error, onRetry }) {
+export function ConversationManager({ conversations, activeId, onSelect, onClose, onRename, onDelete, onClear, loading, error, onRetry, hasMore = false, onLoadMore }) {
   const dialogRef = useRef(null);
   const [search, setSearch] = useState("");
   const [visible, setVisible] = useState(20);
@@ -33,6 +33,7 @@ export function ConversationManager({ conversations, activeId, onSelect, onClose
     </div>)}</div>
     {!filtered.length && !loading && <p className="py-4 text-sm text-gray-500">Chưa có hội thoại phù hợp trong danh sách đã tải.</p>}
     {filtered.length > visible && <button type="button" onClick={() => setVisible(value => value + 20)} className="ui-button ui-button--secondary w-full">Xem thêm hội thoại</button>}
-    <button type="button" disabled={busy || loading} className="mt-3 min-h-11 text-sm text-red-700 underline" onClick={async () => { setBusy(true); try { await onClear(); } catch { setNotice("Chưa xóa hết hội thoại. Các mục chưa xóa vẫn được giữ lại."); } finally { setBusy(false); } }}>Xóa tất cả hội thoại…</button>
+    {hasMore && <><p className="mt-2 text-sm text-gray-500">Danh sách được sắp xếp theo thời gian trong phần lịch sử đã tải. Có thể còn hội thoại khác trên tài khoản.</p><button type="button" disabled={busy || loading} onClick={async () => { await onLoadMore(); setVisible(value => value + 30); }} className="ui-button ui-button--secondary mt-2 w-full">Tải thêm từ tài khoản</button></>}
+    <button type="button" disabled={busy || loading || hasMore} title={hasMore ? "Tải hết lịch sử trước khi xóa tất cả" : undefined} className="mt-3 min-h-11 text-sm text-red-700 underline" onClick={async () => { setBusy(true); try { await onClear(); } catch { setNotice("Chưa xóa hết hội thoại. Các mục chưa xóa vẫn được giữ lại."); } finally { setBusy(false); } }}>Xóa tất cả hội thoại…</button>
   </dialog>;
 }

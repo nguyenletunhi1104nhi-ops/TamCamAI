@@ -1,13 +1,6 @@
+import { taskLifecycleFields, getTaskStatus, TASK_STATUS_LABELS } from "../../utils/taskState";
 import { useEffect, useState } from "react";
-import {
-  FiFileText,
-  FiFolder,
-  FiCalendar,
-  FiClock,
-  FiBell,
-  FiUser,
-  FiFlag,
-} from "react-icons/fi";
+import { FileText as FiFileText, Folder as FiFolder, CalendarDays as FiCalendar, Clock3 as FiClock, Bell as FiBell, UserRound as FiUser, Flag as FiFlag } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { addDoc, collection, doc, getDoc, serverTimestamp } from "firebase/firestore";
 import { auth, db } from "../../firebase/firebase";
@@ -142,7 +135,7 @@ function CreateTaskForm() {
     e.preventDefault();
 
     if (!auth.currentUser) {
-      alert("Bạn cần đăng nhập trước khi tạo task.");
+      alert("Bạn cần đăng nhập trước khi tạo công việc.");
       navigate("/login");
       return;
     }
@@ -160,7 +153,7 @@ function CreateTaskForm() {
         title: task.title.trim(),
         userId: auth.currentUser.uid,
         userEmail: auth.currentUser.email,
-        completed: task.status === "Completed",
+        ...taskLifecycleFields({}, task, serverTimestamp()),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -186,7 +179,7 @@ function CreateTaskForm() {
         <FormInput
           label="Tiêu đề nhiệm vụ"
           required
-          icon={<FiFileText />}
+          icon={<FiFileText  size={20} />}
           value={task.title}
           onChange={(e) => updateField("title", e.target.value)}
           placeholder="Nhập tiêu đề nhiệm vụ..."
@@ -195,7 +188,7 @@ function CreateTaskForm() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <FormSelect
             label="Danh mục"
-            icon={<FiFolder />}
+            icon={<FiFolder  size={20} />}
             value={task.category}
             onChange={(e) => updateField("category", e.target.value)}
             options={["Chọn danh mục", "Study", "Work", "Meeting", "Personal"]}
@@ -203,7 +196,7 @@ function CreateTaskForm() {
 
           <FormSelect
             label="Mức độ ưu tiên"
-            icon={<FiFlag />}
+            icon={<FiFlag  size={20} />}
             value={task.priority}
             onChange={(e) => updateField("priority", e.target.value)}
             options={["Thấp", "Trung bình", "Cao"]}
@@ -211,14 +204,14 @@ function CreateTaskForm() {
 
           <FormInput
             label="Ngày bắt đầu"
-            icon={<FiCalendar />}
+            icon={<FiCalendar  size={20} />}
             type="date"
             value={task.startDate}
             onChange={(e) => updateField("startDate", e.target.value)}
           />
           <FormInput
             label="Giờ bắt đầu"
-            icon={<FiClock />}
+            icon={<FiClock  size={20} />}
             type="time"
             value={task.startTime}
             onChange={(e) => updateField("startTime", e.target.value)}
@@ -226,16 +219,16 @@ function CreateTaskForm() {
 
           <FormInput
             label="Giờ kết thúc"
-            icon={<FiClock />}
+            icon={<FiClock  size={20} />}
             type="time"
             value={task.endTime}
             onChange={(e) => updateField("endTime", e.target.value)}
           />
 
           <FormInput
-            label="Deadline"
+            label="Hạn hoàn thành"
             required
-            icon={<FiCalendar />}
+            icon={<FiCalendar  size={20} />}
             type="date"
             value={task.deadline}
             onChange={(e) => updateField("deadline", e.target.value)}
@@ -243,7 +236,7 @@ function CreateTaskForm() {
 
           <FormSelect
             label="Thời gian ước lượng"
-            icon={<FiClock />}
+            icon={<FiClock  size={20} />}
             value={task.estimate}
             onChange={(e) => updateField("estimate", e.target.value)}
             options={["30 phút", "1 giờ", "1 giờ 30 phút", "2 giờ", "4 giờ"]}
@@ -251,7 +244,7 @@ function CreateTaskForm() {
 
           <FormSelect
             label="Nhắc nhở"
-            icon={<FiBell />}
+            icon={<FiBell  size={20} />}
             value={task.reminder}
             onChange={(e) => updateField("reminder", e.target.value)}
             options={[
@@ -265,7 +258,7 @@ function CreateTaskForm() {
 
           <FormSelect
             label="Người phụ trách"
-            icon={<FiUser />}
+            icon={<FiUser  size={20} />}
             value={task.assignee}
             onChange={(e) => updateField("assignee", e.target.value)}
             options={["Tôi", "Nhóm học tập", "Đồng nghiệp"]}
@@ -273,10 +266,10 @@ function CreateTaskForm() {
 
           <FormSelect
             label="Trạng thái"
-            icon={<FiFlag />}
-            value={task.status}
+            icon={<FiFlag  size={20} />}
+            value={getTaskStatus(task)}
             onChange={(e) => updateField("status", e.target.value)}
-            options={["To do", "In Progress", "Completed"]}
+            options={Object.entries(TASK_STATUS_LABELS).map(([value, label]) => ({ value, label }))}
           />
         </div>
 
@@ -287,11 +280,11 @@ function CreateTaskForm() {
 
         <div>
           <label className="block text-pink-500 font-semibold mb-3">
-            3. Checklist AI sẽ gợi ý sau khi tạo
+            3. Danh sách bước AI sẽ gợi ý sau khi tạo
           </label>
 
-          <div className="border border-dashed border-pink-300 bg-pink-50 rounded-2xl p-5">
-            TamCam AI sẽ phân tích nhiệm vụ và đề xuất checklist phù hợp.
+          <div className="border border-dashed border-pink-300 bg-gray-50 rounded-2xl p-5">
+            TamCam AI sẽ phân tích nhiệm vụ và đề xuất danh sách bước phù hợp.
           </div>
         </div>
 
@@ -299,7 +292,7 @@ function CreateTaskForm() {
           <button
             type="button"
             onClick={() => navigate("/tasks")}
-            className="border border-pink-100 text-pink-500 font-semibold py-4 rounded-2xl"
+            className="border border-gray-200 text-pink-500 font-semibold py-4 rounded-2xl"
           >
             Hủy bỏ
           </button>

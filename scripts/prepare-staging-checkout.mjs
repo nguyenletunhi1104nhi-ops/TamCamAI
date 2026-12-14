@@ -7,7 +7,7 @@ const root=process.cwd();
 const target=path.resolve('C:/Users/ADMIN/.codex/worktrees/staging-20261206/TamCamAI');
 const groups=['src','public','server','ai-service','scripts','package.json','package-lock.json','index.html','vite.config.js','eslint.config.js','.gitignore','firestore.rules','firestore.indexes.json'];
 const files=[...new Set(execFileSync('git',['ls-files','--cached','--others','--exclude-standard','-z','--',...groups],{cwd:root}).toString().split('\0').filter(Boolean))];
-const phase12Frontend=new Set(['src/firebase/firebase.js','src/pages/Chat/Chat.jsx','src/utils/chatRoutingPolicy.js','src/utils/productivityContext.js','src/utils/intentRouting.js']);
+const phase12Frontend=new Set(['src/firebase/firebase.js','src/pages/Chat/Chat.jsx','src/pages/Chat/components/ChatMarkdown.jsx','src/utils/chatRoutingPolicy.js','src/utils/productivityContext.js','src/utils/intentRouting.js']);
 let copied=0;
 for(const relative of files){
  assert.ok(!/(^|\/)\.env($|\.)/.test(relative)||relative.endsWith('.example'),'Secret environment file forbidden');

@@ -492,7 +492,10 @@ export function createAiActionServerRuntime(deps) {
         return errorResult(409, "idempotency_conflict", "IDEMPOTENCY_PAYLOAD_MISMATCH", { actionId, verified: false });
       }
 
-      if (["completed", "duplicate", "execution_succeeded_audit_failed"].includes(existing.status)) {
+      const receipt = existing.mutationReceipt;
+      const recoverable = receipt && receipt.actionType === actionType && receipt.requestFingerprint === requestFingerprint &&
+        receipt.resourceId === existing.resourceId && typeof deps.confirmReconciledExecution === "function";
+      if (["completed", "duplicate", "execution_succeeded_audit_failed"].includes(existing.status) || recoverable) {
         const calendar = actionType.includes("Calendar"), deleting = actionType.startsWith("delete");
         const saved = calendar ? await deps.getCalendarEvent(existing.resourceId) : await deps.getTask(existing.resourceId);
         const expected = actionType.startsWith("update") ? actionArguments.updatedFields : actionArguments[calendar ? "event" : "task"] || actionArguments;
@@ -501,6 +504,18 @@ export function createAiActionServerRuntime(deps) {
         const checkedFields = actionType.startsWith("update") ? expected : pickActionFields(normalizedCreate, Object.keys(schema.payload || {}));
         const verified = deleting ? !saved : saved?.userId === userId && verifyFields(saved, checkedFields);
         if (!verified) return errorResult(409, "verification_failed", "REPLAY_RESULT_CHANGED", { actionId, verified: false });
+        const reconciled = Boolean(recoverable && !["completed", "duplicate"].includes(existing.status));
+        if (reconciled) {
+          try {
+            await deps.confirmReconciledExecution({ executionId, userId, requestFingerprint, resourceId: existing.resourceId, calendar,
+              verifyResource: current => deleting ? !current : current?.userId === userId && verifyFields(current, checkedFields),
+              audit: buildAuditRecord({ actionId, userId, actionType, status: "completed", resourceId: existing.resourceId,
+                idempotencyKey, requestHash, verified: true, details: { reconciled: true }, serverTimestamp: deps.serverTimestamp }) });
+          } catch (error) {
+            if (error.message === "REPLAY_RESULT_CHANGED") return errorResult(409, "verification_failed", "REPLAY_RESULT_CHANGED", { actionId, verified: false });
+            return errorResult(503, "unknown_execution_state", "RECONCILIATION_UNAVAILABLE", { actionId, resourceId: existing.resourceId, verified: true });
+          }
+        }
         return {
           statusCode: 200,
           body: {
@@ -509,6 +524,7 @@ export function createAiActionServerRuntime(deps) {
             actionId,
             resourceId: existing.resourceId || "",
             verified: true,
+            ...(reconciled ? { reconciled: true } : {}),
             ...(saved ? { [calendar ? "savedEvent" : "savedTask"]: { ...saved, id: existing.resourceId } } : {}),
             idempotencyKey,
             requestHash,
@@ -529,10 +545,11 @@ export function createAiActionServerRuntime(deps) {
       };
     }
 
+    const executionDeps = deps.forExecution ? deps.forExecution({ executionId, userId, actionType, requestFingerprint, attemptId: claimed.record.attemptId }) : deps;
     try {
       if (actionType === "createTask") {
         return await executeCreateTask({
-          deps,
+          deps: executionDeps,
           executionId,
           actionId,
           userId,
@@ -545,7 +562,7 @@ export function createAiActionServerRuntime(deps) {
 
       if (actionType === "updateTask") {
         return await executeUpdateTask({
-          deps,
+          deps: executionDeps,
           executionId,
           actionId,
           userId,
@@ -558,7 +575,7 @@ export function createAiActionServerRuntime(deps) {
 
       if (actionType === "deleteTask") {
         return await executeDeleteTask({
-          deps,
+          deps: executionDeps,
           executionId,
           actionId,
           userId,
@@ -571,7 +588,7 @@ export function createAiActionServerRuntime(deps) {
 
       if (actionType === "createCalendarEvent") {
         return await executeCreateCalendarEvent({
-          deps,
+          deps: executionDeps,
           executionId,
           actionId,
           userId,
@@ -584,7 +601,7 @@ export function createAiActionServerRuntime(deps) {
 
       if (actionType === "updateCalendarEvent") {
         return await executeUpdateCalendarEvent({
-          deps,
+          deps: executionDeps,
           executionId,
           actionId,
           userId,
@@ -596,7 +613,7 @@ export function createAiActionServerRuntime(deps) {
       }
 
       return await executeDeleteCalendarEvent({
-        deps,
+        deps: executionDeps,
         executionId,
         actionId,
         userId,
@@ -620,7 +637,7 @@ export function createAiActionServerRuntime(deps) {
           serverTimestamp: deps.serverTimestamp,
         })
       );
-      await finalizeExecution(deps, executionId, {
+      await finalizeExecution(executionDeps, executionId, {
         status: "failed",
         error: "action-execution-failed",
         auditOk: audit.ok,

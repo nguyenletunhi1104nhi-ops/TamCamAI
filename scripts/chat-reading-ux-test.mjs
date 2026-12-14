@@ -20,9 +20,9 @@ history.push({id:'last-answer',role:'assistant',content:${JSON.stringify(markdow
 window.fixtureRecords = {chatConversations:Array.from({length:35},(_,i)=>({id:'conversation-'+i,userId:'fixture-owner',title:i===0?'Hội thoại đang đọc':'Hội thoại '+i,updatedAtLocal:1000-i,messages:i===0?history:[{id:'hello-'+i,role:'assistant',content:'Xin chào'}]})),tasks:[],calendarEvents:[],documents:[]};
 window.fixtureWrites=[];window.fixtureDeletes=[];
 const listeners=new Set();
-const snapshot=ref=>({data:()=>({fullName:'Bạn'}),docs:(window.fixtureRecords[ref.name]||[]).map(value=>({id:value.id,data:()=>value})),metadata:{fromCache:false}});
-export const collection=(_db,name)=>({name});export const doc=(_db,name,id)=>({name,id});export const where=(...args)=>args;export const query=ref=>ref;
-export const getDocs=async ref=>snapshot(ref);export const getDoc=async()=>({exists:()=>false,data:()=>({})});
+const snapshot=ref=>{let values=[...(window.fixtureRecords[ref.name]||[])];for(const c of ref.constraints||[]){if(c.kind==='where')values=values.filter(v=>v[c.field]===c.value);}if(ref.constraints?.length){values.sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);for(const c of ref.constraints){if(c.kind==='after')values=values.filter(v=>v.id>c.id);if(c.kind==='limit')values=values.slice(0,c.count);}}return{data:()=>({fullName:'Bạn'}),docs:values.map(value=>({id:value.id,data:()=>value})),metadata:{fromCache:false}};};
+export const collection=(_db,name)=>({name});export const doc=(_db,name,id)=>({name,id});export const where=(field,op,value)=>({kind:'where',field,op,value});export const query=(ref,...constraints)=>({...ref,constraints});export const limit=count=>({kind:'limit',count});export const startAfter=doc=>({kind:'after',id:doc.id});
+export const getDocs=async ref=>{window.fixtureReads??=[];window.fixtureReads.push({name:ref.name,constraints:ref.constraints});return snapshot(ref)};export const getDoc=async ref=>{const value=(window.fixtureRecords[ref.name]||[]).find(v=>v.id===ref.id);return{id:ref.id,exists:()=>!!value,data:()=>value||{}}};
 export const onSnapshot=(ref,...args)=>{const callback=args.find(arg=>typeof arg==='function');const run=()=>callback(snapshot(ref));listeners.add(run);queueMicrotask(run);return()=>listeners.delete(run);};
 export const serverTimestamp=()=>({seconds:Math.floor(Date.now()/1000)});
 export const updateDoc=async(ref,payload)=>{window.fixtureWrites.push({id:ref.id,payload});if(window.failSave)throw new Error('fixture');const rows=window.fixtureRecords[ref.name];const row=rows.find(item=>item.id===ref.id);if(row)Object.assign(row,payload);};
@@ -143,6 +143,13 @@ try {
   assert.equal(await page.locator('.chat-tab[aria-current=page]').innerText(),'Hội thoại 1');
   await page.getByRole('button',{name:'Quản lý hội thoại',exact:true}).click();await dialog.getByRole('button',{name:'Xem thêm hội thoại',exact:true}).click();
   assert.ok(await dialog.getByRole('button',{name:/^Đổi tên /}).count()>20);
+  assert.equal(await dialog.getByRole('button',{name:'Xóa tất cả hội thoại…',exact:true}).isDisabled(),true);
+  await dialog.getByRole('button',{name:'Tải thêm từ tài khoản',exact:true}).click();
+  await page.waitForFunction(()=>!document.querySelector('.chat-history-dialog button[title="Tải hết lịch sử trước khi xóa tất cả"]'));
+  assert.equal(await dialog.getByRole('button',{name:/^Đổi tên /}).count(),35);
+  const historyReads=await page.evaluate(()=>window.fixtureReads.filter(r=>r.name==='chatConversations'));
+  assert.ok(historyReads.every(r=>r.constraints.some(c=>c.kind==='limit'&&c.count===31)));
+  assert.ok(historyReads.some(r=>r.constraints.some(c=>c.kind==='after')));
   await dialog.getByRole('button',{name:'Xóa Hội thoại 2',exact:true}).click();await page.waitForFunction(()=>window.fixtureDeletes.includes('conversation-2'));
   assert.ok(!(await page.evaluate(()=>JSON.stringify(window.fixtureRecords.chatConversations))).includes('"id":"conversation-2"'));
   acceptDialog=false;await dialog.getByRole('button',{name:'Xóa Hội thoại 3',exact:true}).click();
@@ -151,6 +158,9 @@ try {
   await dialog.getByText('Chưa xóa được hội thoại. Lịch sử vẫn được giữ lại.').waitFor();
   assert.equal(await dialog.getByRole('button',{name:'Hội thoại 3',exact:true}).count(),1);
   await page.evaluate(()=>{window.failDelete=false;});
+  await dialog.getByRole('button',{name:'Hội thoại 9',exact:true}).click();await page.reload();await feed.getByText('Xin chào',{exact:true}).waitFor();
+  assert.equal(await page.locator('.chat-tab[aria-current=page]').innerText(),'Hội thoại 9');
+  console.log("PASS bounded remote history pagination, deletion guard and active restoration outside the first page");
   console.log("PASS conversation rename/search/lazy listing, custom name retention, selection restoration and confirmed single deletion");
   const mobileContext=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
   const mobile=await mobileContext.newPage();let mobileRequests=0;

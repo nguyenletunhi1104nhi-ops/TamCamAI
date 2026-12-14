@@ -4,6 +4,13 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "test:document-parser": "node scripts/document-parser-regression-test.mjs && node scripts/document-parser-security-test.mjs",
+    "test:document-upload": "node scripts/document-upload-http-test.mjs",
+    "test:personal-cache": "node --experimental-vm-modules scripts/personal-cache-privacy-test.mjs",
+    "test:group-chat:emulator": "node scripts/group-chat-emulator-test.mjs",
+    "test:group-chat:browser": "node scripts/group-chat-browser-test.mjs",
+    "test:workspaces:emulator": "node scripts/workspace-emulator-test.mjs",
+    "test:workspaces:browser": "node scripts/workspace-browser-test.mjs",
     "test:phase12": "node scripts/phase12-regression.mjs",
     "test:phase12:context": "node scripts/phase12-context-test.mjs",
     "test:phase12:extraction": "node scripts/phase12-document-extraction.mjs",
@@ -67,6 +74,12 @@
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
     "tailwindcss": "^4.3.2"
+  },
+  "overrides": {
+    "@firebase/firestore": {
+      "@grpc/grpc-js": "^1.14.7"
+    },
+    "katex": "$katex"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

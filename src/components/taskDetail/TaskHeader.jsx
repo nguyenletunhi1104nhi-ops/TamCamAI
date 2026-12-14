@@ -1,28 +1,12 @@
-import { taskStatusLabel, getTaskStatus } from "../../utils/taskState";
+import { StatusBadge, PriorityBadge } from "../ui/TaskBadges";
 import { ArrowLeft } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 
 function TaskHeader({ task }) {
   const navigate = useNavigate();
 
-  const priorityStyle = {
-    Cao: "bg-red-100 text-red-500",
-    "Trung bình": "bg-yellow-100 text-yellow-600",
-    Thấp: "bg-green-100 text-green-600",
-    High: "bg-red-100 text-red-500",
-    Medium: "bg-yellow-100 text-yellow-600",
-    Low: "bg-green-100 text-green-600",
-  };
-
-  const statusStyle = {
-    "To do": "bg-gray-100 text-gray-600",
-    Pending: "bg-orange-100 text-orange-600",
-    "In Progress": "bg-blue-100 text-blue-600",
-    Completed: "bg-green-100 text-green-600",
-  };
-
   return (
-    <div className="border-b border-pink-100 pb-6">
+    <div className="border-b border-gray-200 pb-6">
       <button
         type="button"
         onClick={() => navigate("/tasks")}
@@ -43,22 +27,9 @@ function TaskHeader({ task }) {
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-3">
-          <span
-            className={`px-4 py-2 rounded-full text-sm font-semibold ${
-              priorityStyle[task?.priority] || "bg-gray-100 text-gray-600"
-            }`}
-          >
-            {task?.priority || "Chưa có"}
-          </span>
-
-          <span
-            className={`px-4 py-2 rounded-full text-sm font-semibold ${
-              statusStyle[{todo:"To do",in_progress:"In Progress",completed:"Completed",cancelled:"Cancelled"}[getTaskStatus(task)]] || "bg-gray-100 text-gray-600"
-            }`}
-          >
-            {taskStatusLabel(task)}
-          </span>
+        <div className="flex flex-wrap gap-2">
+          <PriorityBadge priority={task?.priority} />
+          <StatusBadge task={task} />
         </div>
       </div>
     </div>

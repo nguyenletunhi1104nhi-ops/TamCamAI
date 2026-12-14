@@ -4,7 +4,7 @@ const hours = Array.from({ length: 24 }, (_, i) =>
 
 function TimeColumn() {
   return (
-    <div className="border-r border-pink-100">
+    <div className="border-r border-gray-200">
       {hours.map((hour) => (
         <div
           key={hour}

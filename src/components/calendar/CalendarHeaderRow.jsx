@@ -21,7 +21,7 @@ function CalendarHeaderRow({ currentWeek, dayCount = 7, selectedDate, onSelectDa
   });
 
   return (
-    <div className="grid bg-white border-b border-pink-100 calendar-time-grid calendar-day-heading" style={{ "--calendar-days": dayCount }}>
+    <div className="grid bg-white border-b border-gray-200 calendar-time-grid calendar-day-heading" style={{ "--calendar-days": dayCount }}>
       <div className="h-[76px]" />
 
       {days.map((day) => (

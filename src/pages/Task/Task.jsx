@@ -93,7 +93,7 @@ function Task() {
       <div className="flex items-center justify-between gap-4">
         <div>
           <p className="text-gray-500">
-            Quản lý danh sách công việc, mô tả và checklist của bạn
+            Quản lý danh sách công việc, mô tả và danh sách bước của bạn
           </p>
         </div>
 
@@ -101,7 +101,7 @@ function Task() {
           to="/create-task"
           className="ui-button ui-button--primary transition"
         >
-          + Tạo Task
+          + Tạo Công việc
         </Link>
       </div>
 
@@ -110,7 +110,7 @@ function Task() {
 
       <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-gray-500">
         <span>
-          Hiển thị {filteredTasks.length}/{tasks.length} task
+          Hiển thị {filteredTasks.length}/{tasks.length} công việc
         </span>
         {(searchTerm || activeFilter !== "all") && (
           <button
@@ -129,8 +129,8 @@ function Task() {
       {tasks.length === 0 ? (
         <EmptyTask />
       ) : filteredTasks.length === 0 ? (
-        <div className="bg-white rounded-3xl border border-pink-100 p-10 text-center text-gray-500">
-          Không tìm thấy task phù hợp với bộ lọc hiện tại.
+        <div className="bg-white rounded-2xl border border-gray-200 p-10 text-center text-gray-500">
+          Không tìm thấy công việc phù hợp với bộ lọc hiện tại.
         </div>
       ) : (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">

@@ -1,0 +1,7 @@
+# Local security remediation verified against OSV on 2026-12-14.
+# Keep within tested compatible branches; never change the configured AI model.
+anyio>=4.14.2,<5
+certifi>=2026.10.19
+cryptography>=50.0.0,<51
+pyasn1>=0.6.5,<0.7
+urllib3>=2.8.0,<3

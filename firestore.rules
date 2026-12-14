@@ -75,6 +75,47 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
+    function activeGroupMember(workspaceId) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/workspaces/$(workspaceId))
+        && get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.state in ['active', 'archived']
+        && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid))
+        && get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid)).data.state == 'active'
+        && (get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId == request.auth.uid
+          || get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid)).data.role in ['leader', 'member']);
+    }
+    match /workspaces/{workspaceId} {
+      allow get: if activeGroupMember(workspaceId);
+      allow list, write: if false;
+      match /members/{uid} {
+        allow read: if activeGroupMember(workspaceId);
+        allow write: if false;
+      }
+      match /tasks/{taskId} {
+        allow read: if activeGroupMember(workspaceId) && resource.data.workspaceId == workspaceId;
+        allow write: if false;
+      }
+      match /channels/{channelId} {
+        allow get: if channelId == 'general' && activeGroupMember(workspaceId);
+        allow list, write: if false;
+        match /messages/{messageId} {
+          allow get: if channelId == 'general' && activeGroupMember(workspaceId);
+          allow list: if channelId == 'general' && activeGroupMember(workspaceId)
+            && request.query.limit != null && request.query.limit <= 120;
+          allow write: if false;
+        }
+        match /readStates/{uid} {
+          allow get: if channelId == 'general' && request.auth != null
+            && uid == request.auth.uid && activeGroupMember(workspaceId);
+          allow list, write: if false;
+        }
+      }
+    }
+    match /users/{uid}/workspaceRefs/{workspaceId} {
+      // Discovery is not authorization. Only IDs live here; service checks membership again.
+      allow read: if ownsUserDocument(uid);
+      allow write: if false;
+    }
     match /{document=**} {
       allow read, write: if false;
     }

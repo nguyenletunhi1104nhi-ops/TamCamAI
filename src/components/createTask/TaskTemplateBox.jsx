@@ -1,24 +1,25 @@
+import { GraduationCap, Briefcase, BookOpen, Users, ListChecks } from "lucide-react";
 function TaskTemplateBox() {
   const templates = [
-    ["🎓", "Bài tập / Assignment"],
-    ["💼", "Dự án cá nhân"],
-    ["📚", "Ôn tập / Thi cử"],
-    ["👥", "Cuộc họp"],
-    ["☑️", "Công việc hằng ngày"],
+    [GraduationCap, "Bài tập"],
+    [Briefcase, "Dự án cá nhân"],
+    [BookOpen, "Ôn tập / Thi cử"],
+    [Users, "Cuộc họp"],
+    [ListChecks, "Công việc hằng ngày"],
   ];
 
   return (
     <div className="ui-panel">
-      <h3 className="font-bold text-lg mb-5">📋 Mẫu nhiệm vụ phổ biến</h3>
+      <h3 className="font-bold text-lg mb-5">Mẫu nhiệm vụ phổ biến</h3>
 
       <div className="space-y-3">
-        {templates.map(([icon, item]) => (
+        {templates.map(([Icon, item]) => (
           <button
             key={item}
-            className="w-full flex justify-between items-center border border-pink-100 rounded-2xl px-4 py-3 hover:bg-pink-50"
+            className="w-full flex justify-between items-center border border-gray-200 rounded-2xl px-4 py-3 hover:bg-pink-50"
           >
             <span className="flex items-center gap-3">
-              <span>{icon}</span>
+              <Icon size={18} aria-hidden="true" />
               {item}
             </span>
             <span className="text-pink-500 font-bold text-xl">+</span>

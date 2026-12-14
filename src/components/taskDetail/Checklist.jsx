@@ -1,5 +1,6 @@
+import SectionHeader from "../ui/SectionHeader";
 import { useEffect, useState } from "react";
-import { Check, Sparkles } from "lucide-react";
+import { Check } from "lucide-react";
 import { doc, serverTimestamp, updateDoc } from "firebase/firestore";
 
 import { db } from "../../firebase/firebase";
@@ -56,7 +57,7 @@ function Checklist({ task }) {
       });
     } catch (error) {
       console.error("Update checklist error:", error);
-      alert("Không thể lưu tiến độ checklist.");
+      alert("Không thể lưu tiến độ danh sách bước.");
       setItems(items);
     } finally {
       setSaving(false);
@@ -66,28 +67,12 @@ function Checklist({ task }) {
   const completedCount = items.filter((item) => item.completed).length;
 
   return (
-    <div className="ui-panel">
-      <div className="flex items-center justify-between mb-5">
-        <div>
-          <div className="flex items-center gap-2">
-            <Sparkles size={20} className="text-pink-500" />
-
-            <h2 className="text-lg font-semibold">Các bước cần làm</h2>
-          </div>
-
-          <p className="text-sm text-gray-500 mt-2">
-            TamCam AI đề xuất quy trình thực hiện nhiệm vụ
-          </p>
-        </div>
-
-        <span className="text-sm text-pink-500 font-semibold">
-          {completedCount}/{items.length}
-        </span>
-      </div>
+    <section>
+      <SectionHeader title="Các bước cần làm" description="Theo dõi các bước của công việc." action={<span className="text-sm font-semibold text-pink-700">{completedCount}/{items.length}</span>} />
 
       {items.length === 0 ? (
-        <div className="border border-dashed border-pink-300 bg-pink-50 rounded-2xl p-5 text-gray-600">
-          TamCam AI chưa đề xuất các bước cho nhiệm vụ này.
+        <div className="border border-dashed border-pink-300 bg-gray-50 rounded-2xl p-5 text-gray-600">
+          Chưa có bước thực hiện. Bạn có thể bổ sung khi chỉnh sửa công việc.
         </div>
       ) : (
         <div className="space-y-3">
@@ -97,7 +82,7 @@ function Checklist({ task }) {
               key={item.id || index}
               disabled={saving}
               onClick={() => toggleItem(item.id)}
-              className="w-full flex items-center gap-4 p-4 rounded-2xl border border-pink-100 hover:bg-pink-50 transition disabled:opacity-70 disabled:cursor-wait"
+              className="w-full flex items-center gap-4 p-4 rounded-2xl border border-gray-200 hover:bg-gray-50 transition disabled:opacity-70 disabled:cursor-wait"
             >
               <div
                 className={`
@@ -132,7 +117,7 @@ function Checklist({ task }) {
           ))}
         </div>
       )}
-    </div>
+    </section>
   );
 }
 

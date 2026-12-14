@@ -1,3 +1,4 @@
+import { getTaskStatus, isTaskCompleted } from "../../utils/taskState";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
@@ -10,15 +11,7 @@ import {
   where,
 } from "firebase/firestore";
 import { onAuthStateChanged, updateProfile } from "firebase/auth";
-import {
-  FiCamera,
-  FiCheckCircle,
-  FiClock,
-  FiEdit3,
-  FiMapPin,
-  FiSave,
-  FiUser,
-} from "react-icons/fi";
+import { Camera as FiCamera, CircleCheck as FiCheckCircle, Clock3 as FiClock, Pencil as FiEdit3, MapPin as FiMapPin, Save as FiSave, UserRound as FiUser } from "lucide-react";
 
 import { auth, db } from "../../firebase/firebase";
 
@@ -112,13 +105,13 @@ function Profile() {
 
   const stats = useMemo(() => {
     const completed = tasks.filter(
-      (task) => task.completed === true || task.status === "Completed"
+      isTaskCompleted
     ).length;
     const inProgress = tasks.filter(
-      (task) => task.status === "In Progress"
+      (task) => getTaskStatus(task) === "in_progress"
     ).length;
     const todo = tasks.filter(
-      (task) => task.status === "To do" || task.status === "Pending"
+      (task) => getTaskStatus(task) === "todo"
     ).length;
 
     return {
@@ -142,7 +135,7 @@ function Profile() {
     if (!file) return;
 
     if (!file.type.startsWith("image/")) {
-      alert("Vui lòng chọn file ảnh.");
+      alert("Vui lòng chọn tệp ảnh.");
       return;
     }
 
@@ -202,8 +195,8 @@ function Profile() {
         </p>
       </div>
 
-      <div className="bg-white border border-pink-100 rounded-3xl overflow-hidden shadow-sm">
-        <div className="bg-pink-50 p-5 sm:p-6">
+      <div className="bg-white border border-gray-200 rounded-2xl overflow-hidden shadow-sm">
+        <div className="bg-gray-50 p-5 sm:p-6">
           <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-8">
             <div className="flex min-w-0 flex-col sm:flex-row items-start sm:items-center gap-5">
               <div className="relative">
@@ -211,7 +204,7 @@ function Profile() {
                   {avatarPreview ? (
                     <img
                       src={avatarPreview}
-                      alt="Avatar"
+                      alt="Ảnh đại diện"
                       className="w-full h-full object-cover"
                     />
                   ) : (
@@ -223,10 +216,11 @@ function Profile() {
 
                 <button
                   type="button"
+                  aria-label="Đổi ảnh đại diện"
                   onClick={() => fileInputRef.current?.click()}
-                  className="absolute bottom-1 right-1 w-10 h-10 rounded-full bg-pink-500 text-white flex items-center justify-center border-4 border-white"
+                  className="absolute bottom-1 right-1 w-11 h-11 rounded-full bg-pink-500 text-white flex items-center justify-center border-4 border-white"
                 >
-                  <FiCamera />
+                  <FiCamera  size={20} />
                 </button>
 
                 <input
@@ -245,13 +239,13 @@ function Profile() {
                 <p className="text-gray-500 mt-2 break-all">{user.email}</p>
 
                 <div className="flex items-center gap-2 mt-4 text-pink-500 font-semibold">
-                  <FiUser />
+                  <FiUser  size={20} />
                   Tài khoản TamCam
                 </div>
 
                 {profile.address && (
                   <div className="flex items-center gap-2 mt-3 text-gray-500">
-                    <FiMapPin />
+                    <FiMapPin  size={20} />
                     {profile.address}
                   </div>
                 )}
@@ -263,30 +257,30 @@ function Profile() {
               onClick={() => setEditing(true)}
               className="ui-button ui-button--secondary"
             >
-              <FiEdit3 className="text-pink-500" />
+              <FiEdit3 className="text-pink-500"  size={20} />
               Chỉnh sửa hồ sơ
             </button>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5 mt-8">
-            <StatBox icon={<FiEdit3 />} value={stats.total} label="Công việc" note="Tổng số công việc" />
+            <StatBox icon={<FiEdit3  size={20} />} value={stats.total} label="Công việc" note="Tổng số công việc" />
             <StatBox
-              icon={<FiCheckCircle />}
+              icon={<FiCheckCircle  size={20} />}
               value={stats.completed}
               label="Đã hoàn thành"
-              note="Task hoàn thành"
+              note="Công việc hoàn thành"
             />
             <StatBox
-              icon={<FiClock />}
+              icon={<FiClock  size={20} />}
               value={stats.inProgress}
               label="Đang thực hiện"
-              note="Task đang xử lý"
+              note="Công việc đang xử lý"
             />
             <StatBox
               icon="☆"
               value={stats.todo}
               label="Chưa bắt đầu"
-              note="Task cần thực hiện"
+              note="Công việc cần thực hiện"
             />
           </div>
         </div>
@@ -360,7 +354,7 @@ function Profile() {
                 disabled={saving}
                 className="flex items-center justify-center gap-2 min-w-[230px] bg-pink-500 hover:bg-pink-600 text-white px-8 py-4 rounded-2xl font-semibold disabled:opacity-60"
               >
-                <FiSave />
+                <FiSave  size={20} />
                 {saving ? "Đang lưu..." : "Lưu thay đổi"}
               </button>
             </div>
@@ -373,7 +367,7 @@ function Profile() {
 
 function StatBox({ icon, value, label, note }) {
   return (
-    <div className="bg-white border border-pink-100 rounded-2xl p-5">
+    <div className="bg-white border border-gray-200 rounded-2xl p-5">
       <div className="flex items-center gap-4">
         <div className="w-12 h-12 rounded-xl bg-pink-50 text-pink-500 flex items-center justify-center text-2xl">
           {icon}
@@ -397,7 +391,7 @@ function ProfileInput({ label, type = "text", value, disabled, onChange }) {
         value={value || ""}
         disabled={disabled}
         onChange={onChange}
-        className="w-full border border-pink-100 rounded-2xl px-5 py-4 outline-none focus:border-pink-400 disabled:bg-gray-50 disabled:text-gray-500"
+        className="w-full border border-gray-200 rounded-2xl px-5 py-4 outline-none focus:border-pink-400 disabled:bg-gray-50 disabled:text-gray-500"
       />
     </div>
   );

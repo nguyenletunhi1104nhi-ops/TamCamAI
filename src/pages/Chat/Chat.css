@@ -39,11 +39,3 @@
 .chat-history-list { max-height: 48dvh; overflow-y: auto; margin-block: 12px; }
 @container chat-window (max-height: 30rem) { .chat-tabs { display: none; } }
 @media (max-width: 767px) { .app-shell--chat .app-main { padding: 4px 4px 0; gap: 4px; }.app-shell--chat .app-header { min-height: 48px; padding: 2px 8px; }.chat-basic { border-radius: 12px 12px 0 0; }.chat-feed { padding: 12px; }.chat-toolbar h2 { font-size: 13px; }.chat-toolbar p { font-size: 11px; } }
-
-/* Preserve the existing Production soft-pink palette. */
-.app-shell--chat { --app-primary: #ec4899; --app-primary-hover: #db2777; --app-primary-soft: #fdf2f8; --app-secondary: #475569; --app-border: #f2e4ec; --app-shadow-raised: 0 8px 28px rgb(83 35 61 / 10%); }
-.chat-feed { background: #fff9fc; }
-.chat-tabs, .chat-toolbar { border-color: #fce7f3; }
-.chat-toolbar h2 { color: #1f2937; }
-.chat-tabs .chat-tab[aria-current=page] { color: #db2777; }
-.chat-composer > div { border-color: #fbcfe8; }

@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { useNavigate, Link } from "react-router-dom";
+import { useNavigate, useLocation, Link } from "react-router-dom";
 import { createUserWithEmailAndPassword } from "firebase/auth";
 import { auth } from "../../firebase/firebase";
 
 function Register() {
   const navigate = useNavigate();
+  const location = useLocation();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -24,7 +25,8 @@ function Register() {
     try {
       setLoading(true);
       await createUserWithEmailAndPassword(auth, email, password);
-      navigate("/welcome");
+      if (location.state?.next) navigate("/welcome", { state: { next: location.state.next } });
+      else navigate("/welcome");
     } catch (err) {
       setError("Đăng ký thất bại. Email không hợp lệ hoặc mật khẩu quá yếu.");
       console.error(err);
@@ -100,7 +102,7 @@ function Register() {
 
         <p className="text-center text-sm text-gray-500 mt-6">
           Đã có tài khoản?{" "}
-          <Link to="/" className="text-pink-500 font-semibold">
+          <Link to="/" state={location.state} className="text-pink-500 font-semibold">
             Đăng nhập
           </Link>
         </p>
